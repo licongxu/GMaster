@@ -40,9 +40,10 @@ os.environ.setdefault("XLA_PYTHON_CLIENT_ALLOCATOR", "cuda_async")
 
 import jax
 
-from . import utils
+from . import lensing, utils
 from .bins import NmtBin, NmtBinFlat
 from .field import NmtField
+from .glgrid import gl_alm2map, gl_map2alm, gl_shape
 from .field_flat import NmtFieldFlat
 from .field_catalog import (
     NmtFieldCatalog,
@@ -122,6 +123,9 @@ __all__ = [
     "get_master_coefficients",
     "gaussian_covariance",
     "gaussian_covariance_flat",
+    "gl_alm2map",
+    "gl_map2alm",
+    "gl_shape",
     "get_iNKA_cell",
     "latitudinal_method",
     "map2alm",
@@ -142,6 +146,7 @@ __all__ = [
     "synfast_spherical",
     "synfast_flat",
     "uncorr_noise_deprojection_bias",
+    "lensing",
     "utils",
 ]
 __version__ = "1.0.0"

@@ -1,6 +1,7 @@
 // GMaster v2 latitudinal march: difference-form float32 Wigner-d recurrence, one warp per
-// (order m, tile of 32*LPT rings).  Four kernels: spin-0 folded analysis / synthesis and spin-2
-// analysis / synthesis, plus XLA FFI handlers so JAX can call them inside jit.
+// (order m, tile of 32*LPT rings).  Four kernels: spin-0 folded analysis / synthesis and spin-s
+// analysis / synthesis (instantiated at s = 1, 2, 3), plus XLA FFI handlers so JAX can call them
+// inside jit.
 //
 // Recurrence (docs/march_v2_maths.md): for the Jacobi row v_n = (c1 x + c0) v_{n-1} - cb v_{n-2},
 // northern lanes march (v, D = v_n - v_{n-1}) as
@@ -86,8 +87,24 @@ __device__ __forceinline__ void step(const Tab& tb, const float* xh, const float
         float s = fmaf(tb.c1l, xh[j], tb.epl);
         s = fmaf(tb.c1h, xl[j], s);
         float C = cbig + s;
+#if !defined(MARCH_PLAIN) || MARCH_PLAIN == 0
         D[j] = fmaf(tb.cb, D[j], C * v[j]);
         v[j] = v[j] + D[j];
+#else
+        // Ablation (off by default): plain three-term march of (v_n, v_{n-1}), the D register
+        // holding v_{n-1}.  v_{n+1} = P v_n - cb v_{n-1} with P = c1 x + c0 = 1 + cb + C.
+  #if MARCH_PLAIN == 2
+        // textbook float32: single-word |x| and c0, one rounding per coefficient
+        const float c0 = ((tb.eph + tb.epl) - (tb.c1h + tb.c1l) + 1.f) + tb.cb;
+        const float P = fmaf(tb.c1h + tb.c1l, 1.f + xh[j], c0);
+  #else
+        // plain recurrence with GMaster's two-word coefficient (isolates the difference form)
+        const float P = (1.f + tb.cb) + C;
+  #endif
+        const float vn = fmaf(P, v[j], -tb.cb * D[j]);
+        D[j] = v[j];
+        v[j] = vn;
+#endif
     }
 }
 
@@ -227,6 +244,9 @@ march_analysis(const float* __restrict__ xs_hi, const float* __restrict__ xs_lo,
             const float val0 = ln.v[j] * sc;
             const float v1 = ln.v[j] + ln.D[j];
             const float val1 = v1 * sc;
+#if defined(MARCH_PLAIN) && MARCH_PLAIN != 0
+            ln.D[j] = ln.v[j];        // plain ablation: carry v_{n-1} = v_0 exactly
+#endif
             emit_into(acc, 0, val0, j, 0);
             emit_into(acc, NC, val1, j, 1);
             ln.v[j] = v1;
@@ -354,6 +374,9 @@ march_synthesis(const float* __restrict__ xs_hi, const float* __restrict__ xs_lo
             const float val0 = ln.v[j] * sc;
             const float v1 = ln.v[j] + ln.D[j];
             const float val1 = v1 * sc;
+#if defined(MARCH_PLAIN) && MARCH_PLAIN != 0
+            ln.D[j] = ln.v[j];        // plain ablation: carry v_{n-1} = v_0 exactly
+#endif
             accum(0, val0, j, c0);
             accum(1, val1, j, c1);
             ln.v[j] = v1;
@@ -554,6 +577,13 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(gm_march_ana_s2, (AnalysisImpl<2, 4, 1>), ANA_BIND
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gm_march_syn_s0, (SynthesisImpl<0, 1>), ANA_BIND);
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gm_march_syn_s0_pair, (SynthesisImpl<0, 2>), ANA_BIND);
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gm_march_syn_s2, (SynthesisImpl<2, 1>), ANA_BIND);
+// Odd and higher spins reuse the spin-2 kernels: spin enters only through the seed exponents,
+// M = max(m, s) and the mirror sign (-1)^(l+s).  Spin 1 serves lensing gradients, spin 3 the
+// polarised lensing quadratic estimators.
+XLA_FFI_DEFINE_HANDLER_SYMBOL(gm_march_ana_s1, (AnalysisImpl<1, 4, 1>), ANA_BIND);
+XLA_FFI_DEFINE_HANDLER_SYMBOL(gm_march_syn_s1, (SynthesisImpl<1, 1>), ANA_BIND);
+XLA_FFI_DEFINE_HANDLER_SYMBOL(gm_march_ana_s3, (AnalysisImpl<3, 4, 1>), ANA_BIND);
+XLA_FFI_DEFINE_HANDLER_SYMBOL(gm_march_syn_s3, (SynthesisImpl<3, 1>), ANA_BIND);
 
 ffi::Error RingFoldImpl(cudaStream_t stream, ffi::Buffer<ffi::C64> F, ffi::Buffer<ffi::C64> Mf,
                         ffi::Buffer<ffi::S32> nphi, ffi::ResultBuffer<ffi::C64> R)

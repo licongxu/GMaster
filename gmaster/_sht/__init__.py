@@ -1,7 +1,9 @@
 """Spherical-harmonic transform engines (private).
 
 The public transforms `gmaster.map2alm` / `gmaster.alm2map` hand HEALPix maps to
-`healpix`, which splits every transform into two separable stages:
+`healpix`, which splits every transform into two separable stages.  `gmaster.glgrid` is a second route, spin 0 and spin 2, on a Gauss–Legendre
+grid: the same march, one analysis, no HEALPix iteration.  The HEALPix entry
+points are unchanged.
 
     maps  --[ring FFT, `rings`]-->  ftm(theta, m)  --[latitudinal engine]-->  alm(ell, m)
 
