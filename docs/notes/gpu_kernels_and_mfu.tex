@@ -1,0 +1,160 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+\title{How the GMaster latitudinal kernel uses a GPU\\
+\large Hardware, the CUDA march, and a counted MFU}
+\author{}
+\date{8 October 2026}
+
+\begin{document}
+\maketitle
+
+This note is the arithmetic behind the timing. It says what the RTX~PRO~6000 Blackwell actually provides, how \texttt{march\_v2.cu} maps the Wigner-$d$ recurrence onto that machine, and which fraction of the machine the kernel reaches. Every rate below is either a count of operations in the source or a measurement already recorded for this card. Model FLOPs utilisation (MFU) means achieved FMA throughput divided by the measured float32 FMA roof of the same card.
+
+\section{The machine}
+
+The benchmark card is one NVIDIA RTX~PRO~6000 Blackwell, 96\,GB. Two rates were measured on it with kernels that do not depend on $\ell$:
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+quantity & value \\
+\midrule
+float32 FMA, eight independent accumulators & $R_{32}=30.5\times 10^{12}$\,FMA/s \\
+float64 FMA, same microbenchmark & $R_{64}=0.45\times 10^{12}$\,FMA/s \\
+float64 datasheet ceiling used in the march note & $0.94\times 10^{12}$\,FMA/s \\
+HBM copy rate used for the map-size check & $B=1603$\,GB/s \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+One FMA is one fused multiply-add. Counting it as two floating-point operations would double every FLOP/s figure and leave every ratio unchanged. The float64 pipe on this card issues at $1/64$ of the float32 pipe. The microbenchmark ratio is $30.5/0.45=68$, the same design point. The independent-accumulator roof is the right denominator for MFU: a kernel whose FMAs depend on each other cannot be charged against a number the hardware only reaches when the accumulators are independent.
+
+The ridge of the roofline is
+\begin{equation}
+\frac{R_{32}}{B}=\frac{30.5\times 10^{12}}{1603\times 10^{9}}=19\ \text{FMA per byte}.
+\end{equation}
+A kernel whose arithmetic intensity sits above 19\,FMA/byte is limited by $R_{32}$. A kernel below that line is limited by HBM. The latitudinal march is above the line. The map copy is below it, and it is not the clock.
+
+\section{What the kernel executes}
+
+HEALPix splits a spherical-harmonic transform into a ring FFT and a sum over rings. The FFT is $\Theta(N_{\mathrm{side}}^2\log N_{\mathrm{side}})$. The sum is the cubic piece. For each order $m$ and every ring $\theta$ the code marches
+\begin{equation}
+v_n=A_n v_{n-1}-B_n v_{n-2},\qquad n=\ell-|m|,
+\end{equation}
+and contracts $v_n$ with the ring Fourier coefficient. The number of triples $(m,\ell,\theta)$ with $0\le m\le\ell<L$ and $L=3N_{\mathrm{side}}$ is
+\begin{equation}
+N_{\mathrm{full}}=\frac{L(L+1)}{2}\,(4N_{\mathrm{side}}-1).
+\end{equation}
+Spin 0 folds the southern hemisphere onto the northern one, so the march visits
+\begin{equation}
+N=\frac{L(L+1)}{2}\cdot 2N_{\mathrm{side}}
+\end{equation}
+triples. Spin 2 does not fold; it marches all $4N_{\mathrm{side}}-1$ rings and carries a mirror channel.
+
+\texttt{march\_analysis} in \texttt{gmaster/\_native/cuda/march\_v2.cu} assigns one warp to one order $m$. A warp is 32 threads. Each thread holds \texttt{LPT\_ANA}${}=16$ rings in registers, so one tile is $32\times 16=512$ rings. The block is 128 threads, four warps, four consecutive orders. The $\ell$ loop is serial inside the thread: the next degree reads the $(v,D)$ just written. The 16 rings on a thread are independent, which is the only instruction-level parallelism the recurrence has.
+
+The shipped step, per ring per degree, is the difference form. With $x=\cos\theta$ stored as the two-word pair $(x_h,x_l)=|x|-1$, and with $c_1$ and $E$ also split,
+\begin{align}
+C&=\mathrm{fma}(c_{1h},x_h,E_h)+\mathrm{fma}(c_{1h},x_l,\mathrm{fma}(c_{1l},x_h,E_l)),\\
+D&\leftarrow \mathrm{fma}(c_b,D,C\,v),\\
+v&\leftarrow v+D.
+\end{align}
+That is 4\,FMA, 1\,multiply and 2\,adds. The spin-0 emit then does 2\,FMA, one for the real part and one for the imaginary part of the parity-selected channel. The inner loop is therefore 6\,FMA plus a multiply and two adds per triple. The plain three-term ablation replaces the $(v,D)$ update by a single \texttt{fma} of $(v_n,v_{n-1})$. The two-word $C$ is what keeps the phase error at $\sqrt{n}\,u$ rather than $n u/\sin\phi$; it is also why the shipped kernel issues more FMAs than a textbook recurrence.
+
+Registers hold $(v,D,x_h,x_l)$ and an \texttt{int32} binade for each of the 16 rings. The Wigner-$d$ table is not stored. The only $\ell$-table is 12\,float32 coefficients per $(m,\ell)$, read by every tile of that order. Outputs are the contracted tile partials, summed across the warp by a reduce-scatter and written once per degree.
+
+\section{Bytes, intensity, and the roof}
+
+The map itself is not the working set of the march. At $N_{\mathrm{side}}=1024$ a float32 map is $12 N_{\mathrm{side}}^2\times 4=50.3$\,MB and copies in $31\,\mu\mathrm{s}$ at 1603\,GB/s. The measured \texttt{map2alm} ($n_{\mathrm{iter}}=0$) is 7.34\,ms. The copy is 0.4\,per cent of the call.
+
+Traffic that the march does move, counted from the kernel, at $N_{\mathrm{side}}=1024$:
+
+\begin{itemize}
+\item coefficient table, 12\,float32 per live $(m,\ell)$, re-read once per tile of 512 rings: 4\,tiles, about $0.9$\,GB;
+\item right-hand side, 4\,float32 per marched ring per order: about $0.1$\,GB;
+\item the $a_{\ell m}$ partials written once.
+\end{itemize}
+
+The sum is $1.0$\,GB. Divided by 7.34\,ms that is 140\,GB/s, eleven times below $B$. The arithmetic intensity of the 6\,FMA count is
+\begin{equation}
+\frac{6N}{1.0\,\mathrm{GB}}=56\ \text{FMA/byte},
+\end{equation}
+against a ridge of 19. The same accounting at $N_{\mathrm{side}}=2048$ and $4096$ gives 60 and 62\,FMA/byte, and 180 and 130\,GB/s. The cubic term is on the compute roof at every resolution in the table. Raising HBM would not shorten it. Cutting FMAs per triple would.
+
+\section{MFU of the shipped march}
+
+Take the whole \texttt{map2alm} with $n_{\mathrm{iter}}=0$ as an upper bound on the kernel time, so the rate below is a lower bound on the march itself. The times are the v2-march column of \texttt{docs/notes/three\_way\_gpu.md}. $N$ is the folded spin-0 count. The numerator is $6N$ FMA.
+
+\begin{center}
+\begin{tabular}{rrrrrr}
+\toprule
+$N_{\mathrm{side}}$ & $N$ & time (ms) & achieved & MFU \\
+\midrule
+1024 & $9.67\times 10^{9}$ & 7.34 & 7.9\,TFMA/s & 0.26 \\
+2048 & $7.73\times 10^{10}$ & 42.3 & 11.0\,TFMA/s & 0.36 \\
+4096 & $6.19\times 10^{11}$ & 453 & 8.2\,TFMA/s & 0.27 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+About a quarter to a third of the independent-accumulator roof. That gap is the $\ell$ chain. The microbenchmark that produced $R_{32}$ keeps eight FMAs in flight with no dependence. Here each degree waits on the previous degree of the same ring. Sixteen live rings hide some of that latency; they do not remove it. A kernel-only window measurement makes the same point from the other side: at $N_{\mathrm{side}}=4096$ the heaviest 128-order window takes 22.5\,ms, of which the recurrence is 61\,per cent and the emit 39\,per cent.
+
+The difference form does not change this roof. The plain ablation and the shipped kernel take the same wall time in the 8~October runs (0.246\,s against 0.25\,s class for $n_{\mathrm{iter}}=3$ at $N_{\mathrm{side}}=2048$ in the spin-0 table; the spin-2 ablations at $N_{\mathrm{side}}=2048$ are 0.77, 0.76 and 0.73\,s). The extra FMAs of the two-word $C$ sit inside the latency of the chain. The form is an accuracy device. Its speed cost on this card is lost in the measurement.
+
+\section{Why float64 on this GPU cannot win}
+
+A float64 march with the same 6\,FMA per triple, run at the measured $R_{64}$, needs
+\begin{equation}
+T\ge\frac{6\times 6.19\times 10^{11}}{0.45\times 10^{12}}=8.3\,\mathrm{s}
+\end{equation}
+for one spin-0 analysis at $N_{\mathrm{side}}=4096$. The datasheet float64 ceiling only lowers that floor to 4.0\,s. \texttt{ducc0} on the 96-core Threadripper~PRO~9995WX does the pass in about 2\,s. No float64 SIMT kernel on this card can undercut that CPU pass. The float32 issue rate is what makes the GPU the faster machine: 30 instructions per triple against $\sim 6\times 10^{13}$ lane-instructions/s is a floor of 0.3\,s per pass, and the measured call is 0.45\,s.
+
+The same arithmetic is why the ring-fold residual left float64. Summing the aliased $m$ in float64 on the $1/64$ pipe was compute-bound at 19\,per cent of DRAM, 2.4\,ms per $N_{\mathrm{side}}=2048$ call against a 1\,ms memory floor. The shipped fold accumulates in compensated float32.
+
+\section{The speed-up against the CPU is a ratio of achieved rates}
+
+The CPU latitudinal pass on this host sustains about $1.5\times 10^{12}$ float64 operations per second. The GPU call at $N_{\mathrm{side}}=1024$--$2048$ sustains $8$--$11$\,TFMA/s. The ratio is $5$--$7$, which is the $6.7$--$8.5\times$ of the spin-0 \texttt{map2alm} comparison against 96-core \texttt{ducc0}. It is the ratio of two achieved throughputs on the same $\Theta(N_{\mathrm{side}}^3)$ graph.
+
+Three quotients that look similar and are different roofs:
+
+\begin{itemize}
+\item $R_{32}/R_{64}=68$ is the pipe ratio. The kernel never runs in float64, so this number is not the speed-up.
+\item $B_{\mathrm{HBM}}/B_{\mathrm{DDR}}\times 2$ is an HBM-versus-DDR story. Section~3 puts the march at $130$--$180$\,GB/s, so that quotient is the wrong roof. It happens to lie near 9.
+\item Tensor-core peaks do not apply. The inner loop is scalar FMA on registers, not a matrix tile.
+\end{itemize}
+
+At $N_{\mathrm{side}}=64$--$256$ the cubic term is small enough that launch and the FFT share the clock, and the ratio falls to $3$--$6$. At $N_{\mathrm{side}}=4096$ the $\ell$ chain lengthens, MFU stays near 0.27, and the CPU fills its AVX units more completely, so the ratio falls to about $4$--$5$. Both ends are the same formula with a different achieved rate.
+
+$n_{\mathrm{iter}}=3$ multiplies the analysis by four and inserts three syntheses. It does not change the roof of one pass. The end-to-end factor against NaMaster is larger than the single-transform factor because the GPU also builds the coupling matrix, which on the CPU is a second large kernel.
+
+\section{Where the new SHTns float32 times sit}
+
+The 8~October HEALPix port runs SHTns's own three-term recurrence in float32 on the same rings, with the ring FFT written beside it. Ishioka's recurrence is off in that mode. Data stay float32. One spin-0 analysis at $N_{\mathrm{side}}=2048$:
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+piece & SHTns fp32 & GMaster march \\
+\midrule
+ring FFT & 9.2\,ms & (inside the 42\,ms call) \\
+Legendre / march & 21.2\,ms & $\sim 33$\,ms if the FFT matches \\
+$n_{\mathrm{iter}}=3$ & 184\,ms & 246\,ms \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The Legendre piece is $1.5\times$ the GMaster march, and the iterated call is $1.3\times$. At $N_{\mathrm{side}}=4096$ the iterated calls are 1.22\,s and 2.80\,s, a factor $2.3$. Both kernels walk the same folded triangle and both are on the float32 compute roof, so the ratio is a ratio of issues per triple and of how well the $\ell$ chain is overlapped. A textbook step is one FMA where the shipped difference-form step is 4\,FMA plus the two-word $C$. A factor of two in the Legendre kernel is inside that instruction gap. It is the same MFU arithmetic, with a shorter inner loop.
+
+The float64 recurrence on the same port is the $R_{64}$ roof. At $N_{\mathrm{side}}=2048$ its Legendre stage is 131\,ms against 21\,ms in float32, a factor $6.2$, and the iterated call is 0.99\,s against 0.18\,s. The FFT is unchanged at 9.2\,ms. The slowdown is the $1/64$ pipe, diluted by the float32 FFT and by whatever of the recurrence SHTns still issues in float32.
+
+Spin 2 reverses the ranking. SHTns has no spin-2 kernel; the port builds ${}_{\pm 2}Y$ from a scalar transform and a spheroidal derivative, several passes plus the $1/\sin\theta$ combination. At $N_{\mathrm{side}}=2048$ that construction takes 1.20\,s for $n_{\mathrm{iter}}=3$. GMaster's spin-2 march is one kernel with four right-hand-side channels and takes 0.77\,s. The extra passes move the SHTns construction off the single-march MFU.
+
+\section{What to quote}
+
+One spin-0 analysis is a float32 FMA chain of length $\ell$, sixteen rings wide, over $N=3N_{\mathrm{side}}^{2}(3N_{\mathrm{side}}+1)$ triples. It moves about 1\,GB at $N_{\mathrm{side}}=1024$, and that traffic scales as $N_{\mathrm{side}}^{3}$, so the intensity stays above the 19\,FMA/byte ridge. It reaches $0.26$--$0.36$ of the 30.5\,TFMA/s roof. The speed-up against 96-core \texttt{ducc0} is that achieved rate divided by the CPU's achieved rate. Float64 on this GPU is a different, slower roof, and it loses to the CPU. The difference form spends its extra FMAs inside the same roof; a shorter float32 recurrence can be faster, and the HEALPix SHTns port is that shorter recurrence.
+
+\end{document}

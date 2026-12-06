@@ -1,0 +1,48 @@
+{"nside": 64, "spin": 0, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.003135836999717867, 0.002129462000084459, 0.0019391309997445205]}
+{"nside": 64, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.0012608460001501953, 0.0011820870004157769, 0.0011431259990786202]}
+{"nside": 64, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [0.0012601670005096821, 0.0011917870015167864, 0.0011736859996744897]}
+{"nside": 64, "spin": 2, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.0039204519998747855, 0.0027519649993337225, 0.0025977950008382322]}
+{"nside": 64, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.003167537999615888, 0.003053586999158142, 0.00289701600013359]}
+{"nside": 64, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [0.003225717999157496, 0.00316474800092692, 0.0031579879996570526]}
+{"nside": 128, "spin": 0, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.00337031900016882, 0.00240181300068798, 0.0029504369995265733]}
+{"nside": 128, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.0012928969990753103, 0.001157906999651459, 0.0011389359988243086]}
+{"nside": 128, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [0.001826289999371511, 0.0017923199993674643, 0.0017901299997902242]}
+{"nside": 128, "spin": 2, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.004332684999099001, 0.004525536000073771, 0.003029337000043597]}
+{"nside": 128, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.002984136999657494, 0.002890285999455955, 0.002864607000446995]}
+{"nside": 128, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [0.006277215999944019, 0.006234415999642806, 0.006197826000061468]}
+{"nside": 256, "spin": 0, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.00441390599917213, 0.003366218999872217, 0.003117057998679229]}
+{"nside": 256, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.0018711409993557027, 0.0018215410000266274, 0.0018239510009152582]}
+{"nside": 256, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [0.0060468049996416084, 0.005991854999592761, 0.005980694999379921]}
+{"nside": 256, "spin": 2, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.005554383000344387, 0.004692157999670599, 0.004046963000291726]}
+{"nside": 256, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.005404031000580289, 0.0053164020009717206, 0.005298400999890873]}
+{"nside": 256, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [0.02601202400001057, 0.02601285499986261, 0.026011974001448834]}
+{"nside": 512, "spin": 0, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.012969438001164235, 0.012679495999691426, 0.012207552999825566]}
+{"nside": 512, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.00590078499953961, 0.005852924999999232, 0.005835924999701092]}
+{"nside": 512, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [0.032227694000539486, 0.03228371499972127, 0.03236903499964683]}
+{"nside": 512, "spin": 2, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.014283597000030568, 0.01345423199927609, 0.013282599999001832]}
+{"nside": 512, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.02081108699894685, 0.020819616998778656, 0.02082172699920193]}
+{"nside": 512, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [0.15952004499922623, 0.1596316350005509, 0.15970609599935415]}
+{"nside": 1024, "spin": 0, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.05279994600095961, 0.05256141500103695, 0.052344663001349545]}
+{"nside": 1024, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.03144153499852109, 0.031477745998927276, 0.031494454999119625]}
+{"nside": 1024, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [0.2034922999991977, 0.20356277000064438, 0.20359900000039488]}
+{"nside": 1024, "spin": 2, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.05639462500039372, 0.056006073999014916, 0.0562098540012812]}
+{"nside": 1024, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.13183163599933323, 0.13218596799924853, 0.1321903280004335]}
+{"nside": 1024, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [1.1144603110005846, 1.1694336920008936, 1.0714271249999001]}
+{"nside": 2048, "spin": 0, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.09981553699981305, 0.10150511899882986, 0.10137728700101434]}
+{"nside": 2048, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.1878953619998356, 0.18825353399915912, 0.18841085500025656]}
+{"nside": 2048, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [1.3943729239999811, 1.4422829750001256, 1.6960082789992157]}
+{"nside": 2048, "spin": 2, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.12987845600036962, 0.12928526100040472, 0.12887817899900256]}
+{"nside": 2048, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [0.8944633669998439, 0.9455824420001591, 1.0130862389996764]}
+{"nside": 2048, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [8.364806519999547, 7.896468727998581, 7.892167079000501]}
+{"nside": 4096, "spin": 0, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.3766250830012723, 0.38254561699977785, 0.3755953870004305]}
+{"nside": 4096, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [1.2332073689995013, 1.283288671000264, 1.236882693001462]}
+{"nside": 4096, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [10.44451290500001, 10.262054224998792, 10.414526221000415]}
+{"nside": 4096, "spin": 2, "gpu": "0", "part": "gmaster_mcm", "seconds": [0.6795593890001328, 0.6960715229997732, 0.6892308299993601]}
+{"nside": 4096, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [6.4147887929993885, 6.398169376998339, 6.518485321001208]}
+{"nside": 4096, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [59.83698962700146, 59.799328695999066, 59.55614143799903]}
+{"nside": 8192, "spin": 0, "gpu": "0", "part": "gmaster_mcm", "seconds": [21.61841642300169, 21.737232449999283, 21.74539159699998]}
+{"nside": 8192, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [8.734639447999143, 8.773420374000125, 8.826219239001148]}
+{"nside": 8192, "spin": 0, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": [77.6903287619989, 77.91763809000076, 77.99385053700098]}
+{"nside": 8192, "spin": 2, "gpu": "0", "part": "gmaster_mcm", "seconds": [24.44509123699936, 24.502760415998637, 24.63785961800022]}
+{"nside": 8192, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp32all", "seconds": [48.01428928000132, 48.345428643999185, 48.46577508900009]}
+{"nside": 8192, "spin": 2, "gpu": "0", "part": "shtns_analysis", "precision": "fp64", "seconds": null, "error": "OutOfMemoryError: Out of memory allocating 12,884,901,888 bytes (allocated so far: 75,429,675,008 bytes)."}

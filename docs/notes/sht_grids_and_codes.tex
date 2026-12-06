@@ -1,0 +1,419 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+\title{From a sky map to three codes\\
+\large HEALPix, Gauss--Legendre, $n_{\mathrm{iter}}=3$,\\
+and how NaMaster, GMaster, and SHTns differ}
+\author{}
+\date{8 October 2026}
+
+\begin{document}
+\maketitle
+
+This note starts from zero. It explains what a spherical-harmonic transform is, what HEALPix and a Gauss--Legendre grid are, what $n_{\mathrm{iter}}=3$ does, and then how NaMaster, GMaster, and SHTns implement that transform. Step 9 says why a Gauss--Legendre redraw of the whole ACT ladder sat far outside cosmic variance. Step 10 derives the same sampling error on the SHTns curve of the NILC spectra figure, and why float64 and float32 share it. Step 11 turns that error into a blow-up factor and compares it with the measured curve.
+
+\section{Step 1. A map is a list of numbers on the sky}
+
+A CMB map is one number at each point of the sphere: temperature $T$, or the two polarization numbers $Q$ and $U$.
+
+Those numbers are awkward to use directly. Cosmology wants the amount of structure at each angular scale. The tool for that is the spherical-harmonic expansion. Any reasonable function on the sphere can be written
+\begin{equation}
+T(\theta,\varphi)=\sum_{\ell=0}^{\ell_{\max}}\sum_{m=-\ell}^{\ell}a_{\ell m}\,Y_{\ell m}(\theta,\varphi).
+\end{equation}
+Here $\theta$ is the colatitude (0 at the north pole, $\pi$ at the south pole) and $\varphi$ is the longitude. The index $\ell$ is the angular scale: $\ell=0$ is the monopole, $\ell=1$ the dipole, and large $\ell$ means small spots. The index $m$ is the orientation around the sky, with $|m|\le\ell$. The functions $Y_{\ell m}$ are the spherical harmonics, a fixed basis, like sines and cosines on a circle. The coefficients $a_{\ell m}$ are what we want.
+
+Two directions:
+\begin{itemize}
+\item \textbf{Analysis}, called \texttt{map2alm}. Input: the map. Output: the $a_{\ell m}$.
+\item \textbf{Synthesis}, called \texttt{alm2map}. Input: the $a_{\ell m}$. Output: the map.
+\end{itemize}
+A power spectrum compresses the coefficients further. For a full sky,
+\begin{equation}
+C_\ell=\frac{1}{2\ell+1}\sum_{m=-\ell}^{\ell}|a_{\ell m}|^2.
+\end{equation}
+$C_\ell$ is one number per angular scale. A masked survey needs an extra matrix, discussed in Step 8. Polarization is the same idea with spin 2: $(Q,U)$ become $E$ and $B$ coefficients.
+
+\section{Step 2. Every iso-latitude transform has the same two halves}
+
+All three codes exploit the same split. The sphere is drawn as rings of constant $\theta$. On one ring, $\theta$ is fixed and only $\varphi$ changes, so the longitude part is an ordinary Fourier transform:
+\begin{equation}
+\text{map on one ring}\xrightarrow{\mathrm{FFT}}F_m(\theta).
+\end{equation}
+Each $m$ is then summed over rings,
+\begin{equation}
+a_{\ell m}=\sum_{\mathrm{rings}}w(\theta)\,F_m(\theta)\,d^\ell_{m}(\theta),
+\end{equation}
+where $w(\theta)$ is a weight for that ring and $d^\ell_m(\theta)$ is a latitudinal basis function (an associated Legendre function, or a Wigner-$d$ function when the field has spin). Synthesis runs the same steps backwards.
+
+So a transform is
+\begin{center}
+map $\xrightarrow{\text{FFT around each ring}}$ ring spectrum $\xrightarrow{\text{weighted sum in }\theta}$ $a_{\ell m}$.
+\end{center}
+The FFT is standard. The expensive and delicate part is the sum in $\theta$: there are about $\ell_{\max}^2$ coefficients and about $\ell_{\max}$ rings, and the basis functions are built by a recurrence in $\ell$, not looked up from a giant stored table in the codes discussed here.
+
+Two choices are still free, and they are exactly what separates the codes:
+\begin{enumerate}
+\item \textbf{Where the rings sit, and what $w(\theta)$ is.} That is the grid: HEALPix or Gauss--Legendre.
+\item \textbf{How $d^\ell_m(\theta)$ is computed in floating point.} That is the recurrence: a standard one, or GMaster's difference form.
+\end{enumerate}
+
+\section{Step 3. HEALPix}
+
+HEALPix (Hierarchical Equal Area isoLatitude Pixelization) is a way to tile the sphere.
+\begin{itemize}
+\item Every pixel has the same area.
+\item Pixels lie on rings of constant latitude, so the FFT split of Step 2 applies.
+\item The resolution is one integer, $N_{\mathrm{side}}$. The number of pixels is $12N_{\mathrm{side}}^2$.
+\item The number of rings is $4N_{\mathrm{side}}-1$.
+\item Rings near the poles are short. A polar ring has only 4 pixels around the circle. The equatorial rings are the long ones, with $4N_{\mathrm{side}}$ pixels.
+\end{itemize}
+The usual band limit paired with this grid is $\ell_{\max}=3N_{\mathrm{side}}-1$. NaMaster and the HEALPix route in GMaster both use that.
+
+A pixel is not a mathematical point. It is a small patch, and the map stores one number for that whole patch. The analysis sum in Step 2 is then a \emph{quadrature}: a weighted sum that stands in for the integral
+\begin{equation}
+a_{\ell m}=\int T(\theta,\varphi)\,Y_{\ell m}^*(\theta,\varphi)\,\sin\theta\,d\theta\,d\varphi.
+\end{equation}
+HEALPix weights make this sum only approximate. If you take a band-limited set of $a_{\ell m}$, synthesize a map, and analyse it once, you do not get the same $a_{\ell m}$ back. The error is a property of the pixel weights, not of the recurrence.
+
+\section{Step 4. Gauss--Legendre}
+
+Gauss--Legendre quadrature is a 200-year-old rule for integrals on an interval. On $x\in[-1,1]$, choose the $N$ roots of the Legendre polynomial $P_N(x)$ as sample points, and choose $N$ specific weights. Then the sum
+\begin{equation}
+\int_{-1}^{1}p(x)\,dx=\sum_{i=1}^{N}w_i\,p(x_i)
+\end{equation}
+is \emph{exact} for every polynomial $p$ of degree $2N-1$ or less. It is not an approximation that gets better as $N$ grows. For those polynomials it is an identity, up to rounding.
+
+Put $x=\cos\theta$. A spherical harmonic of degree $\ell$ is a polynomial in $\cos\theta$ of degree $\ell$, times a Fourier mode $e^{im\varphi}$. So the integral that defines $a_{\ell m}$ becomes a Gauss--Legendre integral in $\cos\theta$ and a Fourier integral in $\varphi$. Both are exact when the grid is large enough:
+\begin{itemize}
+\item at least $\ell_{\max}+1$ rings, sitting at the Legendre roots;
+\item at least $2\ell_{\max}+1$ equally spaced longitudes on every ring.
+\end{itemize}
+One analysis is then the quadrature. There is nothing left for an iteration to correct, as long as the numbers on the nodes really are the band-limited function sampled at those nodes.
+
+SHTns uses this grid with $n_{\mathrm{lat}}=\ell_{\max}+1$ rings and $n_\varphi=2\ell_{\max}+2$ longitudes on every ring, including the polar ones. GMaster's Gauss--Legendre route uses the same longitude count, and one extra ring when needed so that the ring count is odd and an equatorial ring exists. That odd count is a detail of how GMaster folds the northern and southern hemispheres. It does not change the idea.
+
+Compared with HEALPix at the same $\ell_{\max}=3N_{\mathrm{side}}-1$:
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+& HEALPix & Gauss--Legendre \\
+\midrule
+rings & $4N_{\mathrm{side}}-1$ & $\ell_{\max}+1=3N_{\mathrm{side}}$ (SHTns) \\
+pixels around a polar ring & 4 & $2\ell_{\max}+2=6N_{\mathrm{side}}$ \\
+pixels around every ring & grows toward the equator & the same on every ring \\
+one analysis exact? & no & yes, for band-limited samples \\
+\bottomrule
+\end{tabular}
+\end{center}
+SHTns therefore has about 25\% fewer rings than HEALPix, but each ring is long. HEALPix saves work at the poles. Gauss--Legendre spends that work and, in return, does not need the iteration of the next section.
+
+\section{Step 5. Where $n_{\mathrm{iter}}$ comes from}
+
+The continuous coefficient is the inner product against one spherical harmonic,
+\begin{equation}
+a_{\ell m}=\int T(\hat n)\,Y_{\ell m}^*(\hat n)\,d\Omega.
+\label{eq:continuous}
+\end{equation}
+A code never has the function \(T\). It has a list of pixel values \(m_p\). One analysis replaces the integral by a weighted sum at the pixel centres,
+\begin{equation}
+(Am)_{\ell m}=\sum_p w_p\, m_p\, Y_{\ell m}^*(n_p).
+\label{eq:analysis}
+\end{equation}
+On HEALPix the weight of every pixel is the same, \(w_p=4\pi/N_{\mathrm{pix}}\) (ring weights are a small refinement of the same idea). Synthesis is the band-limited expansion evaluated at those same centres,
+\begin{equation}
+(Sa)_p=\sum_{\ell m} a_{\ell m}\, Y_{\ell m}(n_p).
+\label{eq:synthesis}
+\end{equation}
+
+Apply analysis to a synthesized map. The coefficients that come back are
+\begin{equation}
+(ASa)_{\ell m}
+=\sum_{\ell' m'} K_{\ell m,\ell'm'}\, a_{\ell'm'},
+\label{eq:roundtrip}
+\end{equation}
+with the quadrature matrix
+\begin{equation}
+K_{\ell m,\ell'm'}
+=\sum_p w_p\, Y_{\ell m}^*(n_p)\, Y_{\ell'm'}(n_p).
+\label{eq:K}
+\end{equation}
+If the sum in \eqref{eq:K} were the integral in \eqref{eq:continuous}, orthonormality of the \(Y_{\ell m}\) would give \(K=I\). HEALPix does not have that identity. Two separate facts sit inside \(K-I\):
+\begin{itemize}
+\item The latitude weights \(w_p\) are equal-area weights, not the Gauss--Legendre weights of Step 4, and the rings do not sit on Legendre roots. Products \(Y_{\ell m}^* Y_{\ell'm'}\) are polynomials in \(\cos\theta\) of degree \(\ell+\ell'\), and an equal-area sum does not integrate those polynomials exactly.
+\item A ring with \(N_\varphi\) pixels integrates \(e^{im\varphi}\) exactly only for \(|m|<N_\varphi\). Equatorial HEALPix rings are long enough. A polar ring has \(N_\varphi=4\), so every mode with \(|m|\ge 4\) is aliased on that ring.
+\end{itemize}
+Write the defect as \(K=I-E\). The matrix \(E\) is small on a fine HEALPix grid, and it is not zero.
+
+One analysis returns \(b:=Am\). That solves \(a=b\). The coefficients we actually want are the ones for which the synthesized map and the data have the same analysis, so the residual carries no \(a_{\ell m}\):
+\begin{equation}
+A(m-Sa)=0
+\qquad\Longleftrightarrow\qquad
+Ka=b.
+\label{eq:normal}
+\end{equation}
+Equation \eqref{eq:normal} is a least-squares statement. With the pixel inner product \(\langle u,v\rangle=\sum_p w_p u_p v_p\), the analysis \eqref{eq:analysis} is the adjoint of the synthesis \eqref{eq:synthesis}, \(A=S^\dagger\). Then \(K=S^\dagger S\) is the Gram matrix of the spherical harmonics on the pixels, and \(Ka=b\) is the normal equation for
+\[
+\min_a\;\sum_p w_p\bigl(m_p-(Sa)_p\bigr)^2.
+\]
+Returning \(a=b\) applies the adjoint once. It does not invert \(S^\dagger S\).
+
+Because \(E\) is small, the inverse has a Neumann series. From \(K=I-E\),
+\begin{equation}
+K^{-1}=\sum_{j=0}^{\infty} E^j,
+\qquad
+a=K^{-1}b=\sum_{j=0}^{\infty} E^j b,
+\label{eq:neumann}
+\end{equation}
+provided the series converges, which it does once \(\|E\|<1\). The partial sum through \(E^n\) leaves a remainder of order \(E^{n+1}\).
+
+The HEALPix iteration builds that partial sum without ever forming \(K\). Start at the single analysis, \(a^{(0)}=b\), and update
+\begin{equation}
+a^{(k+1)}
+=a^{(k)}-A\bigl(S(a^{(k)})-m\bigr).
+\label{eq:iter}
+\end{equation}
+Substitute \(ASa^{(k)}=Ka^{(k)}\) and \(Am=b\):
+\begin{align}
+a^{(k+1)}
+&=a^{(k)}-Ka^{(k)}+b \nonumber\\
+&=a^{(k)}-(I-E)a^{(k)}+b \nonumber\\
+&=b+Ea^{(k)}.
+\label{eq:reduce}
+\end{align}
+Unrolling \eqref{eq:reduce} from \(a^{(0)}=b\) gives
+\begin{align}
+a^{(1)}&=b+Eb, \nonumber\\
+a^{(2)}&=b+Eb+E^2b, \nonumber\\
+a^{(n)}&=\sum_{j=0}^{n} E^j b.
+\label{eq:partial}
+\end{align}
+So \(n_{\mathrm{iter}}=n\) is exactly the Neumann sum in \eqref{eq:neumann} cut off after \(E^n\). The parameter is called \(n_{\mathrm{iter}}\) in NaMaster and \texttt{iter\_order} in HEALPix. The default in both, and in GMaster's HEALPix route, is 3, which keeps
+\begin{equation}
+a^{(3)}=(I+E+E^2+E^3)\,b
+\label{eq:n3}
+\end{equation}
+and leaves an error of order \(E^4\). Each update is one synthesis and one analysis, and \(a^{(0)}\) is one further analysis, so \(n_{\mathrm{iter}}=3\) costs four analyses and three syntheses. \(n_{\mathrm{iter}}=0\) returns \(b\) and leaves an error of order \(E\).
+
+In operations, \eqref{eq:iter} is: synthesize the current coefficients, subtract the true map, analyse that residual, and subtract the result from the coefficients. The iteration corrects the quadrature matrix \(K\). It does not move the pixels, and it does not turn HEALPix into a Gauss--Legendre grid.
+
+On a Gauss--Legendre grid with enough nodes, the sum \eqref{eq:K} is the integral, so \(K=I\) and \(E=0\) for every band-limited map sampled on the nodes. The series \eqref{eq:neumann} stops at \(j=0\), and \(a=b\) already solves \eqref{eq:normal}. SHTns therefore runs one analysis. GMaster's Gauss--Legendre route does the same. GMaster's HEALPix route still uses \(n_{\mathrm{iter}}=3\).
+
+\section{Step 6. The recurrence, which is a separate question}
+
+The weights $w(\theta)$ are the grid. The functions $d^\ell_m(\theta)$ still have to be evaluated at every ring. They obey a three-term recurrence in $\ell$: each degree is computed from the two degrees below it. Nobody stores the full table at $N_{\mathrm{side}}=8192$; it would be enormous, and the arithmetic intensity is high enough that recomputing is faster.
+
+A standard recurrence in float32 becomes unstable at high $\ell$. Near certain latitudes the two characteristic roots of the recurrence collide, and a rounding error is amplified by a factor $1/|\sin\phi|$, where $\phi$ is the phase of those roots. SHTns in pure float32 shows this: its synthesis error grows from about $2.5\times10^{-2}$ at $N_{\mathrm{side}}=2048$ to $0.24$ at $4096$ and to order $10$ at $8192$.
+
+GMaster rewrites the same recurrence so that the carried pair is the value and a difference, $(v,\,v-v_{\mathrm{prev}})$, instead of two successive values. The dangerous coefficient multiplies a quantity that is already small at the turning point, and float32 stays near $2\times10^{-4}$ at $N_{\mathrm{side}}=8192$. That rewrite is the scientific content of the paper. It is independent of whether the rings are HEALPix rings or Gauss--Legendre rings. The same march runs on both grids.
+
+\section{Step 7. The three codes}
+
+\subsection{NaMaster}
+NaMaster estimates pseudo-$C_\ell$ spectra of masked maps. The transform underneath is not NaMaster's own. On the machine used for the paper it calls \texttt{ducc0}, which is a CPU library in the HEALPix family (the descendant of \texttt{libsharp}).
+\begin{itemize}
+\item Grid: HEALPix.
+\item Analysis: the iteration of Step 5, default $n_{\mathrm{iter}}=3$.
+\item Recurrence: the standard one, in float64.
+\item Hardware in the paper: 32 or 96 CPU cores.
+\item After the transform, NaMaster builds the mode-coupling matrix of the mask and decouples the binned spectra. That matrix, not the transform, is what turns a masked sky into unbiased bandpowers.
+\end{itemize}
+
+\subsection{GMaster}
+GMaster is a GPU library with the same user-level operations as NaMaster: an \texttt{NmtField}, a workspace, a coupling matrix, and decoupled bandpowers. The public HEALPix entry points are unchanged.
+\begin{itemize}
+\item \textbf{Default grid:} HEALPix, $\ell_{\max}=3N_{\mathrm{side}}-1$, $n_{\mathrm{iter}}=3$. This is the route in the restored paper figures. A masked temperature map and its mask can share one latitudinal pass when $N_{\mathrm{side}}<8192$ and the two iteration counts match.
+\item \textbf{Latitude step:} a CUDA kernel that runs the float32 difference-form march of Step 6, on the fly. The ring FFTs are separate. Set \texttt{GMASTER\_DC=0}, or call the march directly, and this is the kernel that runs. GMaster also contains a divide-and-conquer latitude engine for a limited range of $\ell$; that engine is a different algorithm and is not the one in the paper's timing curves.
+\item \textbf{Second grid:} Gauss--Legendre, spins 0 and 2 only. Same march, one analysis, no $n_{\mathrm{iter}}$. It does not replace the HEALPix route.
+\item Hardware: one GPU.
+\end{itemize}
+On the HEALPix route, GMaster and NaMaster are solving the same quadrature problem. The speed difference is the GPU march against float64 \texttt{ducc0} on 96 cores. The accuracy difference is float32 round-off of that march against float64, which the paper finds at least 17 times below the cosmic variance of the ACT bandpowers.
+
+\subsection{SHTns}
+SHTns is a spherical-harmonic library, not a power-spectrum estimator. It has no mask, no coupling matrix, and no bandpower binning.
+\begin{itemize}
+\item Grid: its own Gauss--Legendre grid. One analysis, no iteration.
+\item Recurrence: the standard one, not the difference form.
+\item Three precisions used in the tests. ``fp64'' is float64 throughout. ``fp32 data'' stores the map and the $a_{\ell m}$ in float32 but keeps the recurrence in float64; this is accurate. ``fp32 all'' forces the recurrence into float32 as well, and that is the unstable case in Step 6. The timing figure uses fp64. The error figure shows all three.
+\item Spin: scalar transforms, and a spin-1 vector (spheroidal/toroidal) transform. The build used here has no spin-2 transform, so the spin-2 panels compare GMaster with NaMaster only.
+\item Hardware: the same GPU as GMaster.
+\end{itemize}
+When the paper quotes an SHTns pseudo-$C_\ell$ time, the SHTns part is only the analysis of the masked map. The coupling matrix and the decoupling are still GMaster's. The grid-building time is left outside the timer.
+
+\section{Step 8. One comparison}
+
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+& NaMaster & GMaster, HEALPix & SHTns \\
+\midrule
+job & spectra of a mask & same API & transform only \\
+who does the SHT & \texttt{ducc0}, CPU & GMaster, GPU & SHTns, GPU \\
+grid & HEALPix & HEALPix & Gauss--Legendre \\
+passes & $n_{\mathrm{iter}}=3$ & $n_{\mathrm{iter}}=3$ & one analysis \\
+recurrence & standard, fp64 & difference form, fp32 & standard \\
+spin 2 & yes & yes & no \\
+polar rings & short & short & full length \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+GMaster's extra Gauss--Legendre route sits in the SHTns column for the grid and the number of passes, and in the GMaster column for the recurrence and for spin 2. That is why it can be accurate with one pass, and why its float32 errors do not follow the SHTns ``fp32 all'' curve.
+
+\section{Step 9. Why the Gauss--Legendre ACT plot looked unrelated to the recurrence}
+
+The march, on a Gauss--Legendre grid, agrees with \texttt{ducc0} on that same grid to about $2\times10^{-4}$ at $N_{\mathrm{side}}=8192$. The recurrence was doing what it should.
+
+The plot compared something else. The ACT maps exist as HEALPix pixel values. To feed a Gauss--Legendre transform, each Legendre node was assigned the value of the HEALPix pixel that contains it. A HEALPix pixel is an average over a patch. A Legendre node is one mathematical point inside that patch. Copying the pixel value onto the node builds a different function. Its power spectrum already differs from the HEALPix spectrum before any coupling matrix is applied: on the NILC maps the coupled TT spectrum moved by a median of about 3\% and a maximum of about 36\%.
+
+The lower panel then divided that fractional shift by the cosmic variance of one bandpower,
+\begin{equation}
+\frac{\sigma_{\mathrm{CV}}}{C}=\sqrt{\frac{2}{(2\ell+1)\,f_{\mathrm{sky}}\,\Delta\ell}},\qquad\Delta\ell=30.
+\end{equation}
+At $\ell\sim3000$ this denominator is a fraction of a percent. A 40\% sampling shift is therefore a couple of hundred times the cosmic-variance bar. The largest entry, about 450 at $N_{\mathrm{side}}=4096$ in EE, is one bin whose resampled spectrum differs by a factor of about three. The ratio grows toward high $\ell$ because the cosmic-variance bar shrinks, not because the recurrence diverges.
+
+The timing moved for the same geometric reason. Every Gauss--Legendre ring has $2\ell_{\max}+2$ longitudes, so the polar caps are no cheaper than the equator. At $N_{\mathrm{side}}=8192$ and spin 2 the $Q,U$ map is about 19\,GB, and one cuFFT of every ring asks for a further 18\,GB of workspace, which did not fit. The rings were transformed in batches. That cost is memory and grid layout. Against SHTns float64, which has shipped a Gauss--Legendre transform for years, the spin-0 GMaster stage took 1.7--2.7 times as long through $N_{\mathrm{side}}=2048$.
+
+The restored figure avoids both effects by staying on HEALPix. GMaster and NaMaster then analyse the same pixels, with the same $n_{\mathrm{iter}}=3$. Their bandpower difference is the float32 march against float64 \texttt{ducc0}, at least 17 times below cosmic variance, and the wall-time ratio from $N_{\mathrm{side}}=512$ to $8192$ is 12--22 in GMaster's favour.
+
+\section{Step 10. Why the SHTns curve leaves the band in float64 and in float32}
+
+The spectra figure analyses one pair of masked NILC maps three ways. NaMaster and GMaster stay on the HEALPix pixels and solve \(S^\dagger S\,a=S^\dagger m\) with \(n_{\mathrm{iter}}=3\). Call that solution \(a\). SHTns never sees those pixels as pixels. Each Gauss--Legendre node \(n_i\) is given the value of the HEALPix pixel that contains it,
+\begin{equation}
+(\Pi m)_i=m_{p(n_i)}.
+\label{eq:pi}
+\end{equation}
+The grey curve is one analysis of that sampled map,
+\begin{equation}
+\tilde a_{\mathrm{prec}}=A_{\mathrm{prec}}(\Pi m),
+\label{eq:atilde}
+\end{equation}
+then the same \(\Delta\ell=30\) binning and the same GMaster HEALPix mode-coupling matrix used for the red curve. The subscript is the recurrence precision. Float64 and float32-all are two choices of \(A_{\mathrm{prec}}\) applied to one and the same array \(\Pi m\).
+
+On a Gauss--Legendre grid the exact analysis inverts synthesis, \(A_{\mathrm{exact}}S_{\mathrm{GL}}=I\) for every mode with \(\ell\le\ell_{\max}\). Split the miss relative to the HEALPix solution:
+\begin{equation}
+\tilde a_{\mathrm{prec}}-a
+=(A_{\mathrm{prec}}-A_{\mathrm{exact}})\,\Pi m
++A_{\mathrm{exact}}\bigl(\Pi m-S_{\mathrm{GL}}a\bigr).
+\label{eq:split}
+\end{equation}
+The first term is the recurrence. It is the only term that changes when the precision changes. The second term is the same in float64 and in float32, because both precisions are handed \(\Pi m\).
+
+The two measured spectra fix the sizes. Over \(500\le\ell\le4000\) the float64 and float32-all bandpowers differ from each other by a median of \(1.0\%\) in TT and \(0.9\%\) in EE (maximum \(1.1\%\) and \(1.2\%\)). Each of them differs from NaMaster by a median of \(3.1\%\) and \(4.8\%\), and by a maximum of \(0.32\) and \(0.24\). The shared second term of \eqref{eq:split} is the large one. Raising the recurrence from float32 to float64 moves the curve by about a percent and leaves it outside the cosmic-variance band.
+
+That second term is a pointwise mismatch on the nodes. The HEALPix coefficient \(a\) synthesizes to a band-limited function whose value at a node would be \((S_{\mathrm{GL}}a)_i\). The array actually analysed stores the pixel value instead. If the pixel holds the band-limited function at its centre \(c_p\), the samples differ by
+\begin{equation}
+\delta_i
+=\sum_{\ell m}a_{\ell m}\Bigl(Y_{\ell m}(c_{p(n_i)})-Y_{\ell m}(n_i)\Bigr).
+\label{eq:delta}
+\end{equation}
+A NILC pixel is one stored number for the whole patch, so the same difference appears whether or not that number was a point sample at \(c_p\): \(\Pi\) replaces the value at \(n_i\) by a value from a different point of the patch. Let \(\delta n_i=c_{p(n_i)}-n_i\). The first order of \eqref{eq:delta} is
+\begin{equation}
+Y_{\ell m}(c_p)-Y_{\ell m}(n_i)
+=\delta n_i\cdot\nabla Y_{\ell m}(n_i)+O\bigl(|\delta n_i|^2\,\ell^2\,|Y_{\ell m}|\bigr).
+\label{eq:taylor}
+\end{equation}
+On the sphere \(|\nabla Y_{\ell m}|\) scales as \(\sqrt{\ell(\ell+1)}\,|Y_{\ell m}|\). Every displacement is bounded by the pixel scale,
+\begin{equation}
+\theta_{\mathrm{pix}}=\sqrt{\frac{4\pi}{N_{\mathrm{pix}}}}=\sqrt{\frac{\pi}{3N_{\mathrm{side}}^2}},
+\label{eq:thetapix}
+\end{equation}
+since \(N_{\mathrm{pix}}=12N_{\mathrm{side}}^2\). The dimensionless size of \eqref{eq:taylor} is therefore \(\ell\,\theta_{\mathrm{pix}}\). At the HEALPix band limit \(\ell_{\max}=3N_{\mathrm{side}}-1\),
+\begin{equation}
+\ell_{\max}\,\theta_{\mathrm{pix}}
+=\bigl(3N_{\mathrm{side}}-1\bigr)\sqrt{\frac{\pi}{3N_{\mathrm{side}}^2}}
+\longrightarrow\sqrt{3\pi}\approx 3.07.
+\label{eq:ltheta}
+\end{equation}
+The small-displacement expansion is already invalid for the modes the grid claims to keep: a pixel is several radians of phase of \(Y_{\ell_{\max}m}\). At \(N_{\mathrm{side}}=2048\), \(\theta_{\mathrm{pix}}=1.72\) arcmin, and
+\begin{center}
+\begin{tabular}{cccc}
+\toprule
+\(\ell\) & \(\ell\,\theta_{\mathrm{pix}}\) & \(\sigma_{\mathrm{CV}}/C\) & \(0.32\,/\,(\sigma_{\mathrm{CV}}/C)\) \\
+\midrule
+500  & 0.25 & \(1.4\times10^{-2}\) & 23 \\
+2000 & 1.00 & \(7.0\times10^{-3}\) & 46 \\
+4000 & 2.00 & \(5.0\times10^{-3}\) & 64 \\
+\bottomrule
+\end{tabular}
+\end{center}
+with \(\sigma_{\mathrm{CV}}/C=\sqrt{2/[(2\ell+1)f_{\mathrm{sky}}\Delta\ell]}\), \(f_{\mathrm{sky}}=0.338\) and \(\Delta\ell=30\). Below \(\ell\,\theta_{\mathrm{pix}}\sim 1\) the node still lies in a smooth part of the mode and the spectra overlie each other, which is the left-hand side of the figure. Past that point the pixel value and the node value are different phases of the same harmonic, and \(\Delta C_\ell/C_\ell\) becomes tens of percent.
+
+The power-spectrum form of the same statement is immediate from \(\delta a=A_{\mathrm{exact}}\delta\):
+\begin{equation}
+\frac{\Delta C_\ell}{C_\ell}
+=\frac{2\sum_m\mathrm{Re}\,(a_{\ell m}^*\delta a_{\ell m})+\sum_m|\delta a_{\ell m}|^2}{\sum_m|a_{\ell m}|^2}.
+\label{eq:dcl}
+\end{equation}
+Once \(|\delta a_{\ell m}|\) is a finite fraction of \(|a_{\ell m}|\), which is what \(\ell\,\theta_{\mathrm{pix}}\gtrsim 1\) produces, the ratio in \eqref{eq:dcl} is of order the measured maxima, \(0.32\) in TT and \(0.24\) in EE. Dividing by the cosmic variance of one bin, a few parts in a thousand at \(\ell\sim4000\), turns that fraction into the large multiple in the table. The lower panel of the figure stops at \(\pm0.05\) in TT and EE, so the grey curve leaves the frame. The departure is \(\ell\,\theta_{\mathrm{pix}}\) crossing unity, drawn on an axis scaled to cosmic variance.
+
+The mode-coupling matrix does not remove \(\delta\). It inverts the coupling produced by the HEALPix mask acting on HEALPix pixels. The operator \(\Pi\) has already replaced the map before either analysis or that matrix runs, and the measured coupled spectra already carry the shift. Both precisions then multiply the same wrong coupled spectrum by the same matrix.
+
+SHTns, given node values of a band-limited function, returns those coefficients. Float64 makes the first term of \eqref{eq:split} round-off. The inputs on this figure are \(\Pi m\), and \(\Pi m\) differs from \(S_{\mathrm{GL}}a\) by \eqref{eq:delta}. That difference is fixed by the pixel geometry, so float64 and float32 draw the same grey curve.
+
+\section{Step 11. The blow-up factor, and the comparison with the plot}
+
+The quantity that leaves the grey band is the residual of Step 10 divided by the cosmic variance of one bin,
+\begin{equation}
+\mathcal{B}_\ell
+=\frac{\Delta C_\ell/C_\ell}{\sigma_{\mathrm{CV}}/C_\ell},
+\qquad
+\frac{\sigma_{\mathrm{CV}}}{C_\ell}
+=\sqrt{\frac{2}{(2\ell+1)\,f_{\mathrm{sky}}\,\Delta\ell}},
+\label{eq:blow}
+\end{equation}
+with \(f_{\mathrm{sky}}=0.338\) and \(\Delta\ell=30\). At \(\ell=4000\) the denominator is \(5\times10^{-3}\), so a fractional residual of a few tenths is a blow-up of several tens. The lower panel of the spectra figure stops at \(\pm0.05\), where \(\mathcal{B}_\ell\) is already about 10, which is why the grey curve exits the frame.
+
+The fractional piece has a closed form. The pixel holds the band-limited field at its centre \(c_p\), and the node \(n_i\) lies a displacement \(\delta_i=c_p-n_i\) away, so the analysed sample is \(T(n_i+\delta_i)\). For a uniform offset inside a pixel of area \(\Omega_{\mathrm{pix}}=4\pi/N_{\mathrm{pix}}\), each Cartesian component has
+\begin{equation}
+\langle\delta_x^2\rangle=\frac{\Omega_{\mathrm{pix}}}{12}.
+\label{eq:sig2}
+\end{equation}
+Averaging the phase \(e^{i\ell\cdot\delta}\) over that pixel produces the HEALPix pixel window. Its expansion at moderate \(\ell\) is
+\begin{equation}
+w_\ell=1-\frac{\ell(\ell+1)}{24}\,\Omega_{\mathrm{pix}}+\cdots,
+\label{eq:wl}
+\end{equation}
+which is \(0.958\) against the HEALPix value \(0.956\) at \(\ell=2000\) and \(N_{\mathrm{side}}=2048\). The coherent part of the resampled spectrum is therefore \(w_\ell^2 C_\ell\).
+
+The variance this damping removes is carried by the residual \(\varepsilon=\delta\cdot\nabla T\). With \(\delta\) white up to the pixel Nyquist wavenumber \(q_{\max}=\sqrt{N_{\mathrm{pix}}}\) and with power \(P_\delta=\langle\delta_x^2\rangle\,\Omega_{\mathrm{pix}}\) per component,
+\begin{equation}
+C_\ell^{\varepsilon}
+=\int\frac{d^2\ell'}{(2\pi)^2}\;
+\ell'^2\,P_\delta(|\ell-\ell'|)\,C_{\ell'}.
+\label{eq:ceps}
+\end{equation}
+Adding the two pieces,
+\begin{equation}
+\frac{\Delta C_\ell}{C_\ell}
+=w_\ell^2-1+\frac{C_\ell^{\varepsilon}}{C_\ell},
+\qquad
+\mathcal{B}_\ell
+=\Bigl(w_\ell^2-1+\frac{C_\ell^{\varepsilon}}{C_\ell}\Bigr)
+\sqrt{\frac{(2\ell+1)\,f_{\mathrm{sky}}\,\Delta\ell}{2}}.
+\label{eq:pred}
+\end{equation}
+The first term in the parentheses is negative and grows as \(\ell^2\). The second is a leak from the gradient of the whole spectrum, so \(C_\ell^{\varepsilon}\) varies slowly while \(C_\ell\) does not. Temperature on this map falls by more than an order of magnitude from \(\ell=500\) to \(\ell=4000\), and \(C_\ell^{\varepsilon}/C_\ell\) overtakes \(1-w_\ell^2\): \(\Delta C/C\) changes sign and \(\mathcal{B}_\ell\) runs away positive. The \(E\)-mode spectrum rises toward high \(\ell\), \(C_\ell^{\varepsilon}/C_\ell\) stays below \(1-w_\ell^2\), and \(\mathcal{B}_\ell\) runs away negative. Both limits are the same pixel window. The recurrence never enters \eqref{eq:pred}.
+
+Figure~\ref{fig:blowup} evaluates \eqref{eq:pred} on the NaMaster NILC spectra and overlays the SHTns float64 measurement. The \(E\)-mode blow-up at \(\ell=3887\) is \(-44.8\) in the formula and \(-45.9\) in the measurement (\(\Delta C/C\) of \(-0.225\) against \(-0.231\)). Temperature at the same bin is \(+42\) against \(+63\) (\(+0.21\) against \(+0.32\)): the sign change and the rise are in the right place, and the last bins are the ones where \(C_\ell\) is smallest, so \(\mathcal{B}_\ell\) magnifies the tail of \(C_\ell^{\varepsilon}\). Across \(500\le\ell\le4000\) the median absolute miss of the formula is \(0.010\) in TT and \(0.007\) in EE, and the correlation with the measured residual is \(0.96\) and \(0.998\).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_shtns_blowup.pdf}
+\caption{The SHTns float64 residual on the NILC maps (solid) and equation~\eqref{eq:pred} (dashed). Upper: \(\Delta C_\ell/C_\ell\). Lower: the blow-up factor \(\mathcal{B}_\ell\) of equation~\eqref{eq:blow}. Temperature leaves the cosmic-variance band upward once the gradient leak exceeds the pixel-window damping; the \(E\) mode leaves it downward.}
+\label{fig:blowup}
+\end{figure}
+
+\section{A six-line summary}
+\begin{enumerate}
+\item Analysis turns a map into $a_{\ell m}$; synthesis turns them back. Both split into an FFT around rings and a weighted sum down the rings.
+\item HEALPix tiles the sphere with equal-area pixels on rings. Polar rings are short. One weighted sum is not an exact integral.
+\item One HEALPix analysis applies the adjoint \(S^\dagger\). The coefficients that reproduce the map solve \(S^\dagger S\,a=S^\dagger m\). Since \(S^\dagger S=I-E\), \(n_{\mathrm{iter}}=3\) is the Neumann sum \(I+E+E^2+E^3\), four analyses and three syntheses, with a remainder of order \(E^4\).
+\item Gauss--Legendre puts rings at Legendre roots with matching weights. For samples of a band-limited function, one analysis is exact. SHTns, and GMaster's second route, work this way and skip the iteration. Every ring is full length.
+\item The recurrence is how the latitudinal functions are built. NaMaster and SHTns use the standard one. GMaster uses a difference form so that float32 stays stable. That choice is independent of the grid.
+\item The SHTns miss splits into a recurrence piece and a nearest-pixel piece. Float64 and float32 differ by about 1\%. The fractional residual is \(w_\ell^2-1+C_\ell^{\varepsilon}/C_\ell\), with \(w_\ell\) the pixel window and \(C_\ell^{\varepsilon}\) the power in \(\delta\cdot\nabla T\). Divided by the cosmic variance of one bin, this blow-up factor tracks the measured curve: at \(\ell=3887\) the \(E\) mode is \(-45\) in both, and TT has changed sign.
+\end{enumerate}
+
+\end{document}

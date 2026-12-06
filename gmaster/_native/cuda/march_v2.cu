@@ -87,8 +87,24 @@ __device__ __forceinline__ void step(const Tab& tb, const float* xh, const float
         float s = fmaf(tb.c1l, xh[j], tb.epl);
         s = fmaf(tb.c1h, xl[j], s);
         float C = cbig + s;
+#if !defined(MARCH_PLAIN) || MARCH_PLAIN == 0
         D[j] = fmaf(tb.cb, D[j], C * v[j]);
         v[j] = v[j] + D[j];
+#else
+        // Ablation (off by default): plain three-term march of (v_n, v_{n-1}), the D register
+        // holding v_{n-1}.  v_{n+1} = P v_n - cb v_{n-1} with P = c1 x + c0 = 1 + cb + C.
+  #if MARCH_PLAIN == 2
+        // textbook float32: single-word |x| and c0, one rounding per coefficient
+        const float c0 = ((tb.eph + tb.epl) - (tb.c1h + tb.c1l) + 1.f) + tb.cb;
+        const float P = fmaf(tb.c1h + tb.c1l, 1.f + xh[j], c0);
+  #else
+        // plain recurrence with GMaster's two-word coefficient (isolates the difference form)
+        const float P = (1.f + tb.cb) + C;
+  #endif
+        const float vn = fmaf(P, v[j], -tb.cb * D[j]);
+        D[j] = v[j];
+        v[j] = vn;
+#endif
     }
 }
 
@@ -228,6 +244,9 @@ march_analysis(const float* __restrict__ xs_hi, const float* __restrict__ xs_lo,
             const float val0 = ln.v[j] * sc;
             const float v1 = ln.v[j] + ln.D[j];
             const float val1 = v1 * sc;
+#if defined(MARCH_PLAIN) && MARCH_PLAIN != 0
+            ln.D[j] = ln.v[j];        // plain ablation: carry v_{n-1} = v_0 exactly
+#endif
             emit_into(acc, 0, val0, j, 0);
             emit_into(acc, NC, val1, j, 1);
             ln.v[j] = v1;
@@ -355,6 +374,9 @@ march_synthesis(const float* __restrict__ xs_hi, const float* __restrict__ xs_lo
             const float val0 = ln.v[j] * sc;
             const float v1 = ln.v[j] + ln.D[j];
             const float val1 = v1 * sc;
+#if defined(MARCH_PLAIN) && MARCH_PLAIN != 0
+            ln.D[j] = ln.v[j];        // plain ablation: carry v_{n-1} = v_0 exactly
+#endif
             accum(0, val0, j, c0);
             accum(1, val1, j, c1);
             ln.v[j] = v1;

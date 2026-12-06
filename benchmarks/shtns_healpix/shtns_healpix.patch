@@ -1,5 +1,5 @@
 diff --git a/sht_gpu.cu b/sht_gpu.cu
-index b74ce1d..0622ab6 100644
+index b74ce1d..5b5613f 100644
 --- a/sht_gpu.cu
 +++ b/sht_gpu.cu
 @@ -123,7 +123,7 @@ double cushtns_profiling_read_time(shtns_cfg shtns, double* time_1, double* time
@@ -24,6 +24,15 @@ index b74ce1d..0622ab6 100644
  		#if defined(HAVE_LIBCUFFT) || defined(HAVE_LIBROCFFT)
  			cufftResult res = CUFFT_SUCCESS;
  			if (shtns->fft_mode & FFT_THETA_CONTIG) {
+@@ -243,7 +247,7 @@ static int init_cuda_buffer_fft(shtns_cfg shtns, int cuda_gpu_id, int sizeof_rea
+ 
+ 	size_t sze = nlm_stride;		// 1 spectral buffer for scalar only ...
+ 	if (shtns->mx_stdt) sze *= 2;	// ... 2 spectral buffer for vector transforms.
+-	if (shtns->fft_mode & FFT_PHI_CONTIG) {
++	if ((shtns->fft_mode & FFT_PHI_CONTIG) && !(no_fft && atoi(no_fft)==1)) {	// no FFT: no Fourier buffer
+ 		int ncplx = ncplx_align(nphi);
+ 		size_t fft_sze = ((shtns->nlat_padded*2*ncplx+WARPSZE-1)/WARPSZE) * WARPSZE;	// Fourier data in R2C format takes up a little more space
+ 		if (shtns->mx_stdt) {	// for vector transform, we need to keep 2 spectral buffers together with a Fourier buffer:
 @@ -339,7 +343,7 @@ int init_cuda_program(shtns_cfg shtns, const char* gpu_arch_target)
  	int nw_s=2;		int nf_s=1;			int nf_a=1;
  	int lspan_a = 16;	// V100 and MI100: 16/nf_a works best (mmax>0)
@@ -125,7 +134,7 @@ index b74ce1d..0622ab6 100644
  	if (S==0) profiling_record_time(shtns, 1, shtns->comp_stream);
  	if (S==0) {
  		std::complex<real>* d_Qlm_ish = (std::complex<real>*) shtns->gpu_buf_in;
-@@ -938,6 +975,20 @@ void cu_SH_to_spat_float(shtns_cfg shtns, cplx_f* d_Qlm, float *d_Vr, int llim)
+@@ -938,6 +975,104 @@ void cu_SH_to_spat_float(shtns_cfg shtns, cplx_f* d_Qlm, float *d_Vr, int llim)
  	cuda_SH_to_spat<0,float>(shtns, d_Qlm, d_Vr, llim, mmax);
  }
  
@@ -143,14 +152,108 @@ index b74ce1d..0622ab6 100644
 +	cuda_spat_to_SH<0,float>(shtns, (float*)d_Fm, d_Qlm, llim, false);
 +}
 +
++
++// Legendre-only vector (spheroidal/toroidal) stages for caller-supplied longitude FFTs, phi-contiguous
++// [m][nlat] complex layout as for cu_SH_to_fourier_float.  Both S and T (resp. both Fourier fields)
++// must be valid device arrays; pass zeros for an unused one.
++extern "C"
++void cu_SHsphtor_to_fourier_float(shtns_cfg shtns, cplx_f* d_Slm, cplx_f* d_Tlm, cplx_f* d_Ft, cplx_f* d_Fp, int llim)
++{
++	int mmax = shtns->mmax;
++	const long nlm_stride = shtns->nlm_stride * shtns->howmany;
++	float* d_vwlm = (float*) shtns->gpu_buf_in;
++	if (llim < mmax*shtns->mres)	mmax = llim / shtns->mres;
++	sphtor2scal_gpu<float>(shtns, d_Slm, d_Tlm, (cplx_f*) d_vwlm, (cplx_f*) (d_vwlm+nlm_stride), llim, mmax);
++	cuda_SH_to_spat<1,float>(shtns, (cplx_f*) d_vwlm, (float*) d_Ft, llim+1, mmax, false);
++	cuda_SH_to_spat<1,float>(shtns, (cplx_f*) (d_vwlm + nlm_stride), (float*) d_Fp, llim+1, mmax, false);
++}
++
++extern "C"
++void cu_fourier_to_SHsphtor_float(shtns_cfg shtns, cplx_f* d_Ft, cplx_f* d_Fp, cplx_f* d_Slm, cplx_f* d_Tlm, int llim)
++{
++	const long nlm_stride = shtns->nlm_stride * shtns->howmany;
++	float* d_vwlm = (float*) shtns->gpu_buf_in;
++	cuda_spat_to_SH<1,float>(shtns, (float*) d_Ft, (cplx_f*) d_vwlm, llim+1, false);
++	cuda_spat_to_SH<1,float>(shtns, (float*) d_Fp, (cplx_f*) (d_vwlm + nlm_stride), llim+1, false);
++	scal2sphtor_gpu<float>(shtns, (cplx_f*) d_vwlm, (cplx_f*) (d_vwlm+nlm_stride), d_Slm, d_Tlm, llim);
++}
++
++// Theta component only (d_theta of the spheroidal part, T = 0), and its adjoint with Vp = 0:
++// one Legendre call each instead of two.
++extern "C"
++void cu_SHsph_to_fourier_t_float(shtns_cfg shtns, cplx_f* d_Slm, cplx_f* d_Tzero, cplx_f* d_Ft, int llim)
++{
++	int mmax = shtns->mmax;
++	const long nlm_stride = shtns->nlm_stride * shtns->howmany;
++	float* d_vwlm = (float*) shtns->gpu_buf_in;
++	if (llim < mmax*shtns->mres)	mmax = llim / shtns->mres;
++	sphtor2scal_gpu<float>(shtns, d_Slm, d_Tzero, (cplx_f*) d_vwlm, (cplx_f*) (d_vwlm+nlm_stride), llim, mmax);
++	cuda_SH_to_spat<1,float>(shtns, (cplx_f*) d_vwlm, (float*) d_Ft, llim+1, mmax, false);
++}
++
++extern "C"
++void cu_fourier_t_to_SHsph_float(shtns_cfg shtns, cplx_f* d_Ft, cplx_f* d_Slm, cplx_f* d_Tscratch, int llim)
++{
++	const long nlm_stride = shtns->nlm_stride * shtns->howmany;
++	float* d_vwlm = (float*) shtns->gpu_buf_in;
++	cuda_spat_to_SH<1,float>(shtns, (float*) d_Ft, (cplx_f*) d_vwlm, llim+1, false);
++	cudaMemsetAsync(d_vwlm + nlm_stride, 0, sizeof(float) * nlm_stride, shtns->comp_stream);
++	scal2sphtor_gpu<float>(shtns, (cplx_f*) d_vwlm, (cplx_f*) (d_vwlm+nlm_stride), d_Slm, d_Tscratch, llim);
++}
++
++// Float64 counterparts of the Legendre-only entry points (plan built without SHT_FP32).
++extern "C"
++void cu_SH_to_fourier(shtns_cfg shtns, cplx* d_Qlm, cplx* d_Fm, int llim)
++{
++	int mmax = shtns->mmax;
++	if (llim < mmax*shtns->mres) mmax = llim/shtns->mres;
++	cuda_SH_to_spat<0,double>(shtns, d_Qlm, (double*)d_Fm, llim, mmax, false);
++}
++
++extern "C"
++void cu_fourier_to_SH(shtns_cfg shtns, cplx* d_Fm, cplx* d_Qlm, int llim)
++{
++	cuda_spat_to_SH<0,double>(shtns, (double*)d_Fm, d_Qlm, llim, false);
++}
++
++extern "C"
++void cu_SHsph_to_fourier_t(shtns_cfg shtns, cplx* d_Slm, cplx* d_Tzero, cplx* d_Ft, int llim)
++{
++	int mmax = shtns->mmax;
++	const long nlm_stride = shtns->nlm_stride * shtns->howmany;
++	double* d_vwlm = (double*) shtns->gpu_buf_in;
++	if (llim < mmax*shtns->mres)	mmax = llim / shtns->mres;
++	sphtor2scal_gpu<double>(shtns, d_Slm, d_Tzero, (cplx*) d_vwlm, (cplx*) (d_vwlm+nlm_stride), llim, mmax);
++	cuda_SH_to_spat<1,double>(shtns, (cplx*) d_vwlm, (double*) d_Ft, llim+1, mmax, false);
++}
++
++extern "C"
++void cu_fourier_t_to_SHsph(shtns_cfg shtns, cplx* d_Ft, cplx* d_Slm, cplx* d_Tscratch, int llim)
++{
++	const long nlm_stride = shtns->nlm_stride * shtns->howmany;
++	double* d_vwlm = (double*) shtns->gpu_buf_in;
++	cuda_spat_to_SH<1,double>(shtns, (double*) d_Ft, (cplx*) d_vwlm, llim+1, false);
++	cudaMemsetAsync(d_vwlm + nlm_stride, 0, sizeof(double) * nlm_stride, shtns->comp_stream);
++	scal2sphtor_gpu<double>(shtns, (cplx*) d_vwlm, (cplx*) (d_vwlm+nlm_stride), d_Slm, d_Tscratch, llim);
++}
  
  extern "C"
  void cu_SHsphtor_to_spat(shtns_cfg shtns, cplx* d_Slm, cplx* d_Tlm, double* d_Vt, double* d_Vp, int llim)
 diff --git a/sht_init.c b/sht_init.c
-index 7f76610..51e9705 100644
+index 7f76610..d3817b0 100644
 --- a/sht_init.c
 +++ b/sht_init.c
-@@ -1531,6 +1531,8 @@ int shtns_set_grid_auto(shtns_cfg shtns, enum shtns_type flags, double eps, int
+@@ -1512,7 +1512,8 @@ int shtns_set_grid_auto(shtns_cfg shtns, enum shtns_type flags, double eps, int
+ 	if ((layout & SHT_ALLOW_GPU) && (NLAT % 4 == 0 || (layout & SHT_PHI_CONTIGUOUS))) {		// gpu requires NLAT multiple of 4, unless phi-contiguous layout is used
+ 		gpu_ok = cushtns_init_gpu(shtns);		// try to initialize cuda gpu
+ 		if (gpu_ok >= 0) {
+-			int err = init_gpu_staging_buffer(shtns);		// initialize staging buffers for auto-offload feature.
++			const char* no_fft = getenv("SHTNS_GPU_NO_FFT");	// Legendre-only plan: no host auto-offload, no staging buffers
++			int err = (no_fft && atoi(no_fft)==1) ? 0 : init_gpu_staging_buffer(shtns);		// initialize staging buffers for auto-offload feature.
+ 			if (err)  gpu_ok = -1;
+ 		}
+ 		if ((verbose)&&(gpu_ok>=0)) printf("        + GPU #%d successfully initialized.\n", gpu_ok);
+@@ -1531,6 +1532,8 @@ int shtns_set_grid_auto(shtns_cfg shtns, enum shtns_type flags, double eps, int
  		if (layout & SHT_LOAD_SAVE_CFG) config_save(shtns, req_flags);
  	} else if (t_estimate >= 0.3*shtns->nthreads)  accuracy_check = 0;	// don't perform accuracy checks for too large transforms (takes too much time).
  
@@ -160,10 +263,10 @@ index 7f76610..51e9705 100644
  		t = SHT_error(shtns, vector);		// compute SHT accuracy.
  		if (verbose) printf("        + SHT accuracy = %.3g\n",t);
 diff --git a/shtns_cuda.h b/shtns_cuda.h
-index 15496ad..b8cdd11 100644
+index 15496ad..d99089b 100644
 --- a/shtns_cuda.h
 +++ b/shtns_cuda.h
-@@ -50,6 +50,11 @@ void cu_spat_to_SH_float(shtns_cfg shtns, float *Vr, cplx_f *Qlm, int ltr);
+@@ -50,6 +50,22 @@ void cu_spat_to_SH_float(shtns_cfg shtns, float *Vr, cplx_f *Qlm, int ltr);
  void cu_SH_to_spat(shtns_cfg shtns, cplx *Qlm, double *Vr, int ltr);
  /// Same as \ref cu_SH_to_spat, but working on single precision data.
  void cu_SH_to_spat_float(shtns_cfg shtns, cplx_f *Qlm, float *Vr, int ltr);
@@ -172,10 +275,21 @@ index 15496ad..b8cdd11 100644
 +/// longitude FFT sums normalized to the plan's nphi (ring means multiplied by nphi).
 +void cu_SH_to_fourier_float(shtns_cfg shtns, cplx_f *Qlm, cplx_f *Fm, int ltr);
 +void cu_fourier_to_SH_float(shtns_cfg shtns, cplx_f *Fm, cplx_f *Qlm, int ltr);
++/// Vector (spheroidal/toroidal) counterparts; pass zero arrays for an unused S/T or Ft/Fp.
++void cu_SHsphtor_to_fourier_float(shtns_cfg shtns, cplx_f *Slm, cplx_f *Tlm, cplx_f *Ft, cplx_f *Fp, int ltr);
++void cu_fourier_to_SHsphtor_float(shtns_cfg shtns, cplx_f *Ft, cplx_f *Fp, cplx_f *Slm, cplx_f *Tlm, int ltr);
++/// Theta component only (T = 0 / Vp = 0): one Legendre call each.
++void cu_SHsph_to_fourier_t_float(shtns_cfg shtns, cplx_f *Slm, cplx_f *Tzero, cplx_f *Ft, int ltr);
++void cu_fourier_t_to_SHsph_float(shtns_cfg shtns, cplx_f *Ft, cplx_f *Slm, cplx_f *Tscratch, int ltr);
++/// Float64 versions (plan built without SHT_FP32).
++void cu_SH_to_fourier(shtns_cfg shtns, cplx *Qlm, cplx *Fm, int ltr);
++void cu_fourier_to_SH(shtns_cfg shtns, cplx *Fm, cplx *Qlm, int ltr);
++void cu_SHsph_to_fourier_t(shtns_cfg shtns, cplx *Slm, cplx *Tzero, cplx *Ft, int ltr);
++void cu_fourier_t_to_SHsph(shtns_cfg shtns, cplx *Ft, cplx *Slm, cplx *Tscratch, int ltr);
  /// Same as \ref spat_to_SHsphtor, but working on data residing on the GPU.
  void cu_spat_to_SHsphtor(shtns_cfg, double *Vt, double *Vp, cplx *Slm, cplx *Tlm, int ltr);
  void cu_spat_to_SHsphtor_float(shtns_cfg, float *Vt, float *Vp, cplx_f *Slm, cplx_f *Tlm, int ltr);
-@@ -80,6 +85,12 @@ void cu_SHqst_to_spat_float(shtns_cfg, cplx_f *Qlm, cplx_f *Slm, cplx_f *Tlm, fl
+@@ -80,6 +96,12 @@ void cu_SHqst_to_spat_float(shtns_cfg, cplx_f *Qlm, cplx_f *Slm, cplx_f *Tlm, fl
  /// \returns device_id on success, or -1 on failure.
  int cushtns_init_gpu(shtns_cfg shtns);
  

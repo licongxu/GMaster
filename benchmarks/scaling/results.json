@@ -1685,6 +1685,438 @@
     25.94860762999815
    ],
    "runs": "five warm runs"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 64,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    4.332105163484812e-05,
+    4.394003190100193e-05,
+    4.256097599864006e-05,
+    4.390103276818991e-05,
+    4.188006278127432e-05
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 64,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    2.877006772905588e-05,
+    2.6441062800586224e-05,
+    2.647994551807642e-05,
+    2.663105260580778e-05,
+    2.5160028599202633e-05
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 128,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    7.941201329231262e-05,
+    7.861095946282148e-05,
+    7.829093374311924e-05,
+    7.777102291584015e-05,
+    7.768103387206793e-05
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 128,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    5.784095264971256e-05,
+    5.6470977142453194e-05,
+    5.512090865522623e-05,
+    5.5159907788038254e-05,
+    5.5489945225417614e-05
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 256,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    0.00031794398091733456,
+    0.00031700392719358206,
+    0.000318014994263649,
+    0.0003184039378538728,
+    0.00031822395976632833
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 256,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    0.00027189403772354126,
+    0.0002641939790919423,
+    0.00026196299586445093,
+    0.0002646429929882288,
+    0.00026640400756150484
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 512,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    0.00192230602260679,
+    0.0019196770153939724,
+    0.0019195359200239182,
+    0.0019207160221412778,
+    0.0019191259052604437
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 512,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    0.0017300440231338143,
+    0.0017175129614770412,
+    0.0017125230515375733,
+    0.0017162440344691277,
+    0.0017143830191344023
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 1024,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    0.013280421029776335,
+    0.013309202040545642,
+    0.013323571998625994,
+    0.0133295418927446,
+    0.013326501939445734
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 1024,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    0.012736353906802833,
+    0.012714282958768308,
+    0.012720833998173475,
+    0.012704302906058729,
+    0.01271574292331934
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 2048,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    0.09943049598950893,
+    0.09939504507929087,
+    0.09938546398188919,
+    0.09937483491376042,
+    0.09937202394939959
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 2048,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    0.09763312095310539,
+    0.09761595097370446,
+    0.09761902992613614,
+    0.0976155101088807,
+    0.09760847105644643
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 4096,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    0.76296864496544,
+    0.7631919829873368,
+    0.7629362550796941,
+    0.7629739129915833,
+    0.7629394689574838
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 4096,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    0.762713156058453,
+    0.7627353220013902,
+    0.765883028972894,
+    0.766704126028344,
+    0.7668947050115094
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 8192,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    5.980453507043421,
+    6.011397416004911,
+    6.011628887965344,
+    6.011415828019381,
+    6.0116096320562065
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32",
+   "nside": 8192,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    6.071216368931346,
+    6.071418196079321,
+    6.071705006994307,
+    6.07186379597988,
+    6.080836309003644
+   ],
+   "runs": "five warm runs",
+   "note": "SHT_FP32 default: float maps and coefficients; recurrence left in float64 on this GPU"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 64,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    1.5330035239458084e-05
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 64,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    1.8329941667616367e-05
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 128,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    2.3360946215689182e-05
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 128,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    2.4980981834232807e-05
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 256,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    4.241010174155235e-05
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 256,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    5.74309378862381e-05
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 512,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    0.00016140204388648272
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 512,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    0.0003061629831790924
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 1024,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    0.0010866009397432208
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 1024,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    0.0022076020250096917
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 2048,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    0.008029549033381045
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 2048,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    0.016708643990568817
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 4096,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    0.062291601905599236
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 4096,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    0.13422986795194447
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 8192,
+   "spin": 0,
+   "op": "alm2map",
+   "seconds": [
+    0.4805518790381029
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
+  },
+  {
+   "engine": "shtns",
+   "precision": "fp32all",
+   "nside": 8192,
+   "spin": 0,
+   "op": "map2alm",
+   "seconds": [
+    1.055922896019183
+   ],
+   "note": "SHT_FP32 with the recurrence forced to float32"
   }
  ],
  "end_to_end": [

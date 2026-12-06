@@ -302,19 +302,14 @@ def _split64(a):
     return h, (np.asarray(a, np.float64) - h.astype(np.float64)).astype(np.float32)
 
 
-@lru_cache(maxsize=16)
-def _geometry_numpy(L, nside, spin):
-    """Lane layout for one geometry (lane = one ring, ``-1`` for padding).
+def _layout(theta, L, spin):
+    """Lane layout for one list of colatitudes (lane = one ring, ``-1`` for padding).
 
-    Spin 0: the northern rings (``x >= 0``) in ring order.  Spin 2: the northern block, then the
-    southern block, each padded to whole analysis tiles so that every tile of either kernel lies
-    in one hemisphere.
+    ``theta`` increases from the north pole.  Spin 0 folds the southern rings onto the northern
+    ones, so only the first ``(ntheta + 1) // 2`` rings are lanes.  Spin > 0 keeps both
+    hemispheres, each padded to whole analysis tiles.
     """
-    from s2fft.sampling import s2_samples
-
-    # Same grid as `healpix._stable_thetas`, built on the host so that the geometry is concrete.
-    theta = (np.asarray(s2_samples.thetas(L, "healpix", nside), np.float64)
-             + 8 * np.finfo(np.float64).eps)
+    theta = np.asarray(theta, np.float64)
     ntheta = theta.shape[0]
     x = np.cos(theta)
     if spin == 0:
@@ -347,6 +342,16 @@ def _geometry_numpy(L, nside, spin):
                 lsh=lsh, lch=lch, npad=int(lane_ring.shape[0]), ntheta=ntheta)
 
 
+@lru_cache(maxsize=16)
+def _geometry_numpy(L, nside, spin):
+    """HEALPix lane layout.  The colatitudes match ``healpix._stable_thetas``."""
+    from s2fft.sampling import s2_samples
+
+    theta = (np.asarray(s2_samples.thetas(L, "healpix", nside), np.float64)
+             + 8 * np.finfo(np.float64).eps)
+    return _layout(theta, L, spin)
+
+
 def _geometry(L, nside, spin):
     g = _geometry_numpy(L, nside, spin)
     return {k: (jnp.asarray(v) if isinstance(v, np.ndarray) else v) for k, v in g.items()}
@@ -369,10 +374,16 @@ def geo_arrays(L, nside, spin):
 
 
 def _geo_dict(arrays, L, nside, spin):
-    g = _geometry_numpy(L, nside, spin)
+    """Kernel geometry plus the two sizes the launch derives from the arrays.
+
+    ``npad`` and ``ntheta`` come from the arrays themselves, so a grid other than HEALPix
+    (the Gauss–Legendre route) can use the same kernels.  On HEALPix the shapes are the
+    ones ``_geometry_numpy`` would have reported.
+    """
+    del L, nside, spin
     out = dict(zip(_GEO_KEYS, arrays))
-    out["npad"] = g["npad"]
-    out["ntheta"] = g["ntheta"]
+    out["npad"] = int(out["valid"].shape[0])
+    out["ntheta"] = int(out["lane_of_ring"].shape[0])
     return out
 
 
@@ -678,7 +689,7 @@ def _fold_rhs(positives, weights, phase, geo, L):
     return out
 
 
-def _fold_analyze(positives, weights, phase, garr, tabs, *, L, nside):
+def _fold_analyze(positives, weights, phase, garr, tabs, *, L, nside, windows=None):
     geo = _geo_dict(garr, L, nside, 0)
     rhs_all = _fold_rhs(positives, weights, phase, geo, L)
     norm = jnp.sqrt((2.0 * jnp.arange(L, dtype=jnp.float64) + 1.0) / (4.0 * jnp.pi))
@@ -691,7 +702,8 @@ def _fold_analyze(positives, weights, phase, garr, tabs, *, L, nside):
         rhs_all = [jnp.concatenate(
             [rhs_all[0][:, :, None, :], rhs_all[1][:, :, None, :]], axis=2).reshape(
                 rhs_all[0].shape[:2] + (8,))]
-    for w, (m0, mb, mbp) in enumerate(_windows(L, nside, 0)):
+    wins = _windows(L, nside, 0) if windows is None else windows
+    for w, (m0, mb, mbp) in enumerate(wins):
         man, ex0, tab = _win_tables(tabs, w, m0, mbp, geo, L, 0)
         for rhs in rhs_all:
             r = rhs[m0:m0 + mb]
@@ -764,7 +776,8 @@ def _inverse_fold_pair_impl(positive_a, positive_b, phase, garr, tabs, *, L, nsi
     return _fold_synthesise([positive_a, positive_b], phase, garr, tabs, L=L, nside=nside)
 
 
-def _fold_synthesise(positives, phase, garr, tabs, *, L, nside, cdtype=jnp.complex128):
+def _fold_synthesise(positives, phase, garr, tabs, *, L, nside, cdtype=jnp.complex128,
+                     windows=None):
     """One folded synthesis march driving any number of scalar coefficient sets.
 
     ``cdtype`` is the output type; the phased rows are rounded to it where they are formed.
@@ -785,7 +798,8 @@ def _fold_synthesise(positives, phase, garr, tabs, *, L, nside, cdtype=jnp.compl
     phase = jnp.asarray(phase, jnp.float64)
     rows_n = [[] for _ in alms]
     rows_s = [[] for _ in alms]
-    for w, (m0, mb, mbp) in enumerate(_windows(L, nside, 0)):
+    wins = _windows(L, nside, 0) if windows is None else windows
+    for w, (m0, mb, mbp) in enumerate(wins):
         man, ex0, tab = _win_tables(tabs, w, m0, mbp, geo, L, 0)
         coef = jnp.zeros((mbp, Lp, 4), jnp.float32)
         for k, alm in enumerate(alms):
@@ -829,8 +843,8 @@ def inverse_latitudinal_positive_pair(positive_a, positive_b, phase, *, L, nside
 
 
 # ------------------------------------------------------------------------------------- spin 2
-@partial(jax.jit, static_argnames=("L", "nside", "cdtype", "spin"))
-def _forward_impl(ftm, garr, tabs, *, L, nside, cdtype=jnp.complex128, spin=2):
+@partial(jax.jit, static_argnames=("L", "nside", "cdtype", "spin", "windows"))
+def _forward_impl(ftm, garr, tabs, *, L, nside, cdtype=jnp.complex128, spin=2, windows=None):
     """``(ntheta, 2L)`` ring spectrum (column ``L + m`` is order ``m``) to ``(L, 2L-1)``.
 
     ``cdtype`` is the output's element type.  The kernel's partials are float32, so complex64
@@ -858,7 +872,8 @@ def _forward_impl(ftm, garr, tabs, *, L, nside, cdtype=jnp.complex128, spin=2):
     # which only odd spins see.
     rowsign = (1.0 - 2.0 * (jnp.arange(L) % 2).astype(jnp.float64)) * (-1.0) ** spin
     rows, mrows = [], []
-    for w, (m0, mb, mbp) in enumerate(_windows(L, nside, spin)):
+    wins = _windows(L, nside, spin) if windows is None else windows
+    for w, (m0, mb, mbp) in enumerate(wins):
         man, ex0, tab = _win_tables(tabs, w, m0, mbp, geo, L, spin)
         direct = dirT[m0:m0 + mb][:, ring]                                     # (mb, npad)
         mirror = negT[L - m0 - mb:L - m0][::-1][:, mring]
@@ -901,8 +916,9 @@ def forward_latitudinal(ftm, *, L, spin, nside, cdtype=jnp.complex128):
                          nside=nside, cdtype=cdtype, spin=spin)
 
 
-@partial(jax.jit, static_argnames=("L", "nside", "cdtype", "group", "spin"))
-def _inverse_impl(flm, garr, tabs, *, L, nside, cdtype=jnp.complex128, group=None, spin=2):
+@partial(jax.jit, static_argnames=("L", "nside", "cdtype", "group", "spin", "windows"))
+def _inverse_impl(flm, garr, tabs, *, L, nside, cdtype=jnp.complex128, group=None, spin=2,
+                  windows=None):
     """``(L, 2L-1)`` (``flm[ell, L-1+m]``) to ``(ntheta, 2L)`` (column ``L + m``; column 0 zero).
 
     ``cdtype`` as in :func:`_forward_impl`: the kernel writes float32.  ``group = (w0, w1)`` runs
@@ -916,7 +932,8 @@ def _inverse_impl(flm, garr, tabs, *, L, nside, cdtype=jnp.complex128, group=Non
     lane_of_ring = geo["lane_of_ring"]                       # lane holding ring r
     lane_of_mirror = lane_of_ring[::-1]                      # lane holding ring pi - theta_r
     dirs, mirs = [], []
-    for w, (m0, mb, mbp) in enumerate(_windows(L, nside, spin)):
+    wins = _windows(L, nside, spin) if windows is None else windows
+    for w, (m0, mb, mbp) in enumerate(wins):
         if group is not None and not group[0] <= w < group[1]:
             continue
         man, ex0, tab = _win_tables(tabs, w, m0, mbp, geo, L, spin)

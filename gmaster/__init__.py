@@ -43,6 +43,7 @@ import jax
 from . import lensing, utils
 from .bins import NmtBin, NmtBinFlat
 from .field import NmtField
+from .glgrid import gl_alm2map, gl_map2alm, gl_shape
 from .field_flat import NmtFieldFlat
 from .field_catalog import (
     NmtFieldCatalog,
@@ -122,6 +123,9 @@ __all__ = [
     "get_master_coefficients",
     "gaussian_covariance",
     "gaussian_covariance_flat",
+    "gl_alm2map",
+    "gl_map2alm",
+    "gl_shape",
     "get_iNKA_cell",
     "latitudinal_method",
     "map2alm",

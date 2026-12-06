@@ -10,7 +10,11 @@ float64 on the same HEALPix grid:
           and only the transform (recurrence + float32 data) error remains.
           Per ell: sqrt(sum_m |da|^2 / sum_m |a|^2).
 
-  python bench_white.py <gmaster|shtns32|shtns64> <nside>
+  python bench_white.py <gmaster|gmaster_plain|gmaster_textbook|shtns32|shtns64> <nside>
+
+  gmaster_plain    : GMaster kernel with MARCH_PLAIN=1 (plain three-term march, same
+                     two-word coefficients): isolates the (v, D) difference form.
+  gmaster_textbook : MARCH_PLAIN=2 (single-word float32 |x| and coefficients).
 """
 import json
 import os
@@ -46,7 +50,10 @@ def per_ell(d, ref, lmax):
 def main(mode, nside):
     lmax = 3 * nside - 1
     alm, m, a0 = reference(nside)
-    if mode == "gmaster":
+    if mode.startswith("gmaster"):
+        plain = {"gmaster": 0, "gmaster_plain": 1, "gmaster_textbook": 2}[mode]
+        if plain:
+            os.environ["GMASTER_V2_DEFS"] = f"MARCH_PLAIN={plain}"
         os.environ.setdefault("JAX_ENABLE_X64", "1")
         os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
         os.environ["GMASTER_DC"] = "0"

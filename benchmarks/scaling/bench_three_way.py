@@ -107,6 +107,9 @@ def run_shtns(nside, spin, reps):
     lib = ctypes.CDLL((sys.modules.get("_shtns_cuda") or sys.modules["_shtns"]).__file__)
     for name in ("cu_SH_to_spat_float", "cu_spat_to_SH_float"):
         getattr(lib, name).argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
+    vargs = [ctypes.c_void_p] * 5 + [ctypes.c_int]
+    for name in ("cu_SHsphtor_to_spat_float", "cu_spat_to_SHsphtor_float"):
+        getattr(lib, name).argtypes = vargs
     lmax = 3 * nside - 1
     nlat, nphi = lmax + 1 + ((lmax + 1) % 2), 2 * lmax + 2
     sync = cp.cuda.Device().synchronize
@@ -118,7 +121,8 @@ def run_shtns(nside, spin, reps):
         alm[base.m == 0] = alm[base.m == 0].real
         r = ducc0.sht.experimental.synthesis_2d(alm=alm[None], spin=0, lmax=lmax, geometry="GL",
                                                 ntheta=nlat, nphi=nphi, nthreads=8)[0]
-        for prec in ("fp64", "fp32"):
+        precs = tuple(p for p in os.environ.get("SHTNS_PREC", "fp64,fp32").split(",") if p)
+        for prec in precs:
             used0 = dev_used()
             sh = shtns.sht(lmax)
             flags = shtns.sht_gauss | shtns.SHT_THETA_CONTIGUOUS | shtns.SHT_ALLOW_GPU
@@ -149,23 +153,43 @@ def run_shtns(nside, spin, reps):
             out[f"{prec}_ana_ms"] = float(np.median(ts))
             out[f"{prec}_ana_times_ms"] = ts
             out[f"{prec}_syn_err"] = rel(got, r)
+            # Fractional analysis error on the reference map, same metric as synthesis.
+            x_ref = cp.asarray(np.ascontiguousarray(r.T).ravel().astype(ft))
+            b_ref = cp.empty_like(a_d)
+            if prec == "fp32":
+                lib.cu_spat_to_SH_float(cfg, x_ref.data.ptr, b_ref.data.ptr, lmax)
+            else:
+                sh.cu_spat_to_SH(x_ref.data.ptr, b_ref.data.ptr)
+            sync()
+            out[f"{prec}_ana_err"] = rel(cp.asnumpy(b_ref), alm)
             out[f"{prec}_dev_gib"] = dev_used() - used0
             del sh, a_d, x_d, b_d, keep
             cp.get_default_memory_pool().free_all_blocks()
-    else:   # spin-1 vector transform (SHTns has no spin 2), fp64
+    else:   # spin-1 vector transform (SHTns has no spin 2). SHTNS_PREC=fp32 uses the float entry points.
+        prec = os.environ.get("SHTNS_PREC", "fp64")
+        fp32 = prec == "fp32"
         used0 = dev_used()
         sh = shtns.sht(lmax)
-        sh.set_grid(nlat, nphi, flags=shtns.sht_gauss | shtns.SHT_THETA_CONTIGUOUS | shtns.SHT_ALLOW_GPU)
+        flags = shtns.sht_gauss | shtns.SHT_THETA_CONTIGUOUS | shtns.SHT_ALLOW_GPU
+        if fp32:
+            flags |= shtns.SHT_FP32
+        sh.set_grid(nlat, nphi, flags=flags)
+        ft, ct = (np.float32, np.complex64) if fp32 else (np.float64, np.complex128)
         s = rng.normal(size=sh.nlm) + 1j * rng.normal(size=sh.nlm)
         t_ = rng.normal(size=sh.nlm) + 1j * rng.normal(size=sh.nlm)
         for a in (s, t_):
             a[sh.m == 0] = a[sh.m == 0].real
             a[sh.l < 1] = 0
-        s_d, t_d = cp.asarray(s), cp.asarray(t_)
-        vt, vp = cp.empty(nphi * nlat), cp.empty(nphi * nlat)
-        s2, t2 = s_d, t_d   # analysis runs after every synthesis timing; its error is against host s, t_
-        syn = lambda: sh.cu_SHsphtor_to_spat(s_d.data.ptr, t_d.data.ptr, vt.data.ptr, vp.data.ptr)
-        ana = lambda: sh.cu_spat_to_SHsphtor(vt.data.ptr, vp.data.ptr, s2.data.ptr, t2.data.ptr)
+        s_d, t_d = cp.asarray(s.astype(ct)), cp.asarray(t_.astype(ct))
+        vt, vp = cp.empty(nphi * nlat, ft), cp.empty(nphi * nlat, ft)
+        s2, t2 = cp.empty_like(s_d), cp.empty_like(t_d)
+        if fp32:
+            cfg = int(sh.this)
+            syn = lambda: lib.cu_SHsphtor_to_spat_float(cfg, s_d.data.ptr, t_d.data.ptr, vt.data.ptr, vp.data.ptr, lmax)
+            ana = lambda: lib.cu_spat_to_SHsphtor_float(cfg, vt.data.ptr, vp.data.ptr, s2.data.ptr, t2.data.ptr, lmax)
+        else:
+            syn = lambda: sh.cu_SHsphtor_to_spat(s_d.data.ptr, t_d.data.ptr, vt.data.ptr, vp.data.ptr)
+            ana = lambda: sh.cu_spat_to_SHsphtor(vt.data.ptr, vp.data.ptr, s2.data.ptr, t2.data.ptr)
         # The restore copies live on the host: at Nside 8192 two more 9 GiB fields on the card
         # ran cupy out of memory before the first timing.
         syn(); sync(); kt, kp = cp.asnumpy(vt), cp.asnumpy(vp)
@@ -179,6 +203,7 @@ def run_shtns(nside, spin, reps):
         out["vec1_ana_times_ms"] = ts
         out["vec1_rt_err"] = max(rel(cp.asnumpy(s2), s), rel(cp.asnumpy(t2), t_))
         out["vec1_dev_gib"] = dev_used() - used0
+        out["vec1_prec"] = prec
     return out
 
 
